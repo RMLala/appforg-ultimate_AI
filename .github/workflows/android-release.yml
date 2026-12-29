@@ -6,6 +6,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   android-release:
     runs-on: ubuntu-latest
@@ -247,9 +250,31 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
-      - name: Publier l'APK Release signé
+      - name: Publier l'APK Release signé (artefact ZIP non compressé)
         uses: actions/upload-artifact@v4
         with:
           name: appforge-studio-${{ steps.meta.outputs.version }}-android-release-apk
           path: android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk
+          compression-level: 0
           retention-days: 30
+
+      - name: Publier l'APK direct sans ZIP (GitHub Releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_TAG="${{ steps.meta.outputs.version }}"
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+          fi
+          APK_FILE="android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
+          SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          NOTES="APK Android Release signé ($RELEASE_TAG) — téléchargement direct sans ZIP. SHA-256 : \`$SHA256\`"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
+            gh release edit "$RELEASE_TAG" --notes "$NOTES"
+          else
+            gh release create "$RELEASE_TAG" "$APK_FILE" \
+              --title "AppForge Studio $RELEASE_TAG" \
+              --notes "$NOTES" \
+              --latest
+          fi
