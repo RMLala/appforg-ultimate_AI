@@ -26,8 +26,7 @@ jobs:
 
       - name: Installer dépendances projet & plugins Capacitor 7
         run: |
-          npm install
-          npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7
+          npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7 --no-audit --no-fund
 
       - name: Vérifier tests, TypeScript et build web
         run: |
@@ -52,7 +51,7 @@ jobs:
               androidxActivityVersion = '1.9.2'
               androidxAppCompatVersion = '1.7.0'
               androidxCoordinatorLayoutVersion = '1.2.0'
-              androidxCoreVersion = '1.13.1'
+              androidxCoreVersion = '1.15.0'
               androidxFragmentVersion = '1.8.4'
               coreSplashScreenVersion = '1.0.1'
               androidxWebkitVersion = '1.12.1'
@@ -63,12 +62,27 @@ jobs:
           }
           EOF
           grep -q "android.suppressUnsupportedCompileSdk=36" android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
+          python3 - << 'PY'
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              manifest = f.read()
+          perms = [
+              '<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+              '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="32" />',
+          ]
+          missing = [p for p in perms if p.split('"')[1] not in manifest]
+          if missing:
+              manifest = manifest.replace("</manifest>", "    " + "\n    ".join(missing) + "\n</manifest>")
+              with open(manifest_path, "w", encoding="utf-8") as f:
+                  f.write(manifest)
+          PY
 
       - name: Générer icônes adaptatives plein cadre via Pillow
         run: |
           python3 -m pip install --break-system-packages pillow
           python3 - << 'PY'
           import os
+          import textwrap
           from PIL import Image
 
           src_path = "public/pwa-512x512.png"
@@ -107,12 +121,13 @@ jobs:
 
           anydpi = os.path.join(res_root, "mipmap-anydpi-v26")
           os.makedirs(anydpi, exist_ok=True)
-          xml = """<?xml version="1.0" encoding="utf-8"?>
+          xml = textwrap.dedent("""\
+          <?xml version="1.0" encoding="utf-8"?>
           <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
               <background android:drawable="@color/ic_launcher_background"/>
               <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
           </adaptive-icon>
-          """
+          """)
           with open(os.path.join(anydpi, "ic_launcher.xml"), "w", encoding="utf-8") as f:
               f.write(xml)
           with open(os.path.join(anydpi, "ic_launcher_round.xml"), "w", encoding="utf-8") as f:
@@ -120,11 +135,12 @@ jobs:
 
           values_dir = os.path.join(res_root, "values")
           os.makedirs(values_dir, exist_ok=True)
-          bg_xml = """<?xml version="1.0" encoding="utf-8"?>
+          bg_xml = textwrap.dedent("""\
+          <?xml version="1.0" encoding="utf-8"?>
           <resources>
               <color name="ic_launcher_background">#0F172A</color>
           </resources>
-          """
+          """)
           with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
               f.write(bg_xml)
           PY
@@ -146,8 +162,9 @@ jobs:
             echo "Les 4 secrets GitHub KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS et KEY_PASSWORD sont requis."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 -d > release-keystore.jks
-          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release-keystore.jks
+          ANDROID_SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
           ALIGNED_APK="android/app/build/outputs/apk/release/app-release-aligned.apk"
           SIGNED_APK="android/app/build/outputs/apk/release/appforge-studio-v1.0.0-release-signed.apk"

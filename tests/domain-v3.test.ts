@@ -260,6 +260,7 @@ test('blueprint: chiffrage, complétude, politique V3 collaborative et prompts I
   assert.ok(aiPrompt.includes('appforge-license-api.lalainaadclick.workers.dev'));
   assert.ok(aiPrompt.includes('Download/backup'));
   assert.ok(aiPrompt.includes('suppressUnsupportedCompileSdk=36'));
+  assert.ok(aiPrompt.includes('^0.28.0'));
   assert.ok(aiPrompt.includes('Guide utilisateur'));
   assert.ok(clientSpec.includes('# Cahier des charges fonctionnel — PharmaGest'));
   assert.ok(clientSpec.includes('Guide utilisateur'));

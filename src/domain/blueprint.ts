@@ -467,8 +467,8 @@ export function buildBlueprintPrompt(
 
   const androidCiLines = spec.includeAndroidCiStack
     ? [
-        `- Configuration technique Vite & Capacitor : \`import.meta.dirname\` dans \`vite.config.ts\`, \`react-is\` dans \`package.json\`, \`capacitor.config.json\`, PWA manifest + service worker Workbox.`,
-        `- Workflow GitHub Actions Android Release signé API 29 → 36 complet : Node 22 (sans cache npm), Java 21 Temurin (sans cache gradle), \`android.suppressUnsupportedCompileSdk=36\`, installation unique de \`@capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7\`, icônes adaptatives en plein cadre via Pillow (\`--break-system-packages\`), et signature APK release via les 4 secrets d’organisation GitHub (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) avec vérification \`apksigner\`.`,
+        `- Configuration technique Vite & Capacitor : \`import.meta.dirname\` dans \`vite.config.ts\`, \`esbuild\` aligné avec Vite 8 (\`^0.28.0\`, jamais \`^0.25.0\`) pour éviter tout conflit \`ERESOLVE\` en CI, \`react-is\` dans \`package.json\`, \`capacitor.config.json\`, PWA manifest + Workbox (\`maximumFileSizeToCacheInBytes\` >= 10 Mio).`,
+        `- Workflow GitHub Actions Android Release signé API 29 → 36 complet : Node 22 (sans cache npm), Java 21 Temurin (sans cache gradle), installation unique \`npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7 --no-audit --no-fund\`, \`androidxCoreVersion = '1.15.0'\`, \`android.suppressUnsupportedCompileSdk=36\`, permissions stockage API 29-32, icônes adaptatives en plein cadre via Pillow (\`--break-system-packages\`), et signature APK release via les 4 secrets d’organisation GitHub (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) avec vérification \`apksigner\`.`,
       ]
     : [];
 
