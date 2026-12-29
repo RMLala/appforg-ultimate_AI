@@ -23,6 +23,7 @@ export function QuoteModal({
   presetLines,
   presetNotes,
   onClose,
+  onOpenCatalogue,
   onSave,
 }: {
   open: boolean;
@@ -34,6 +35,7 @@ export function QuoteModal({
   presetLines?: DraftLine[];
   presetNotes?: string;
   onClose: () => void;
+  onOpenCatalogue?: () => void;
   onSave: (data: {
     clientId: string;
     blueprintId?: string;
@@ -120,6 +122,7 @@ export function QuoteModal({
   }, [lines, globalDiscount, taxRate]);
 
   const activeProducts = state.products.filter((p) => p.status === 'actif');
+  const inactiveProducts = state.products.filter((p) => p.status !== 'actif');
 
   const updateLine = (idx: number, patch: Partial<DraftLine>) => {
     setLines((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
@@ -248,7 +251,7 @@ export function QuoteModal({
         )}
 
         <div>
-          <div className="mb-2 flex items-center justify-between">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Lignes du devis</h3>
             <Button
               size="sm"
@@ -258,6 +261,16 @@ export function QuoteModal({
               <Plus className="h-3.5 w-3.5" /> Ajouter une ligne
             </Button>
           </div>
+          {state.products.length === 0 && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200">
+              <span>Aucune application enregistrée dans le catalogue. Ajoutez-en pour les sélectionner ici (ou saisissez une ligne libre).</span>
+              {onOpenCatalogue && (
+                <Button size="sm" variant="secondary" onClick={() => { onClose(); onOpenCatalogue(); }}>
+                  Ouvrir le catalogue
+                </Button>
+              )}
+            </div>
+          )}
           <div className="space-y-2">
             {lines.map((row, idx) => (
               <div key={idx} className="grid grid-cols-12 gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800">
@@ -273,10 +286,25 @@ export function QuoteModal({
                       });
                     }}
                   >
-                    <option value="">— Libre —</option>
-                    {activeProducts.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
+                    <option value="">— Saisie libre —</option>
+                    {activeProducts.length > 0 && (
+                      <optgroup label="Applications actives">
+                        {activeProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.identifiant} — {p.name} ({formatMoney(p.price, cur)})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {inactiveProducts.length > 0 && (
+                      <optgroup label="Applications inactives">
+                        {inactiveProducts.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.identifiant} — {p.name} ({formatMoney(p.price, cur)})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </Select>
                 </div>
                 <div className="col-span-12 sm:col-span-4">

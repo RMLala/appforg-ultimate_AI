@@ -494,6 +494,24 @@ export async function reactivateCfLicense(session: CfSession, licenseId: string)
   throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
 }
 
+export async function deleteCfLicense(session: CfSession, licenseId: string): Promise<void> {
+  assertAuthSession(session);
+  const res = await cfFetch(
+    session.workerUrl,
+    `/admin/licenses/${encodeURIComponent(licenseId)}`,
+    { method: 'DELETE' },
+    session
+  );
+  if (res.ok) return;
+  if (res.status === 404 || res.status === 405) {
+    throw new CloudflareError(
+      'Ce Worker Cloudflare ne expose pas encore la route DELETE /admin/licenses/:id. Révoquez la licence sur D1 ou mettez à jour le Worker ; vous pouvez supprimer son dossier local librement.',
+      res.status
+    );
+  }
+  throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
+}
+
 export async function fetchCfLicenseCloud(session: CfSession, licenseId: string): Promise<CfCloudEntitlements> {
   assertAuthSession(session);
   const res = await cfFetch<Record<string, unknown>>(

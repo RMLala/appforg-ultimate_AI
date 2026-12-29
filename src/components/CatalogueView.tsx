@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Cloud, Plus, SlidersHorizontal } from 'lucide-react';
+import { Cloud, FileText, KeyRound, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   can,
+  DEFAULT_PRODUCT_CATEGORIES,
   formatMoney,
   LICENSE_PLAN_LABELS,
   PRODUCT_TYPES,
 } from '../domain/domain';
+import { addCustomProductCategory, getCustomProductCategories } from '../lib/store';
 import type { MemberRecord, ProductRecord, ProductType, WorkspaceState } from '../types';
 import { Button, EmptyState, Field, Input, Modal, SearchBar, Select, StatusLabel, Textarea } from './ui';
 
@@ -15,6 +17,8 @@ export function CatalogueView({
   onCreate,
   onUpdate,
   onOpenCloudflareSync,
+  onCreateQuoteForProduct,
+  onEmitLicenseForProduct,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
@@ -56,19 +60,34 @@ export function CatalogueView({
     }>
   ) => Promise<boolean>;
   onOpenCloudflareSync?: () => void;
+  onCreateQuoteForProduct?: (product: ProductRecord) => void;
+  onEmitLicenseForProduct?: (product: ProductRecord) => void;
 }) {
   const canWrite = can(member.role, 'catalogue', 'w');
   const cur = state.config.currency || 'Ar';
   const [q, setQ] = useState('');
   const [typeFilter, setTypeFilter] = useState('tous');
+  const [categoryFilter, setCategoryFilter] = useState('tous');
   const [statusFilter, setStatusFilter] = useState('tous');
   const [policyFilter, setPolicyFilter] = useState<'tous' | 'cloud' | 'collab' | 'solo'>('tous');
   const [sortBy, setSortBy] = useState<'name' | 'price_desc' | 'price_asc' | 'licenses_desc'>('name');
   const [showFilters, setShowFilters] = useState(false);
   const [modal, setModal] = useState<{ open: boolean; editing: ProductRecord | null }>({ open: false, editing: null });
+  const [customCategories, setCustomCategories] = useState<string[]>(() => getCustomProductCategories());
+
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of [...DEFAULT_PRODUCT_CATEGORIES, ...customCategories, ...state.products.map((p) => p.category || '')]) {
+      const clean = c.trim();
+      if (!clean) continue;
+      if (!map.has(clean.toLowerCase())) map.set(clean.toLowerCase(), clean);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [customCategories, state.products]);
 
   const activeFilterCount =
     (typeFilter !== 'tous' ? 1 : 0) +
+    (categoryFilter !== 'tous' ? 1 : 0) +
     (policyFilter !== 'tous' ? 1 : 0) +
     (statusFilter !== 'tous' ? 1 : 0) +
     (sortBy !== 'name' ? 1 : 0);
@@ -80,6 +99,7 @@ export function CatalogueView({
     const term = q.trim().toLowerCase();
     const list = state.products.filter((p) => {
       if (typeFilter !== 'tous' && p.type !== typeFilter) return false;
+      if (categoryFilter !== 'tous' && (p.category || '').trim().toLowerCase() !== categoryFilter.toLowerCase()) return false;
       if (statusFilter !== 'tous' && p.status !== statusFilter) return false;
       if (policyFilter === 'cloud' && !p.cloudEnabled) return false;
       if (policyFilter === 'collab' && !p.collaborationEnabled) return false;
@@ -93,7 +113,7 @@ export function CatalogueView({
       if (sortBy === 'licenses_desc') return activeLicenseCount(b.id) - activeLicenseCount(a.id);
       return a.name.localeCompare(b.name, 'fr');
     });
-  }, [state.products, state.licenses, q, typeFilter, statusFilter, policyFilter, sortBy]);
+  }, [state.products, state.licenses, q, typeFilter, categoryFilter, statusFilter, policyFilter, sortBy]);
 
   return (
     <div className="space-y-4">
@@ -132,6 +152,10 @@ export function CatalogueView({
           <Select aria-label="Type produit" className="h-8 text-xs sm:w-auto" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
             <option value="tous">Tous types</option>
             {PRODUCT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+          </Select>
+          <Select aria-label="Catégorie produit" className="h-8 text-xs sm:w-auto" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+            <option value="tous">Toutes catégories</option>
+            {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
           </Select>
           <Select aria-label="Politique V3" className="h-8 text-xs sm:w-auto" value={policyFilter} onChange={(e) => setPolicyFilter(e.target.value as typeof policyFilter)}>
             <option value="tous">Toute politique V3</option>
@@ -177,7 +201,7 @@ export function CatalogueView({
                     </div>
                   </td>
                   <td className="px-4 py-2.5 text-xs text-slate-600 dark:text-slate-300">
-                    <div>{p.type}</div>
+                    <div>{p.type}{p.category ? ` · ${p.category}` : ''}</div>
                     <div className="text-slate-500">{p.licenseType ? LICENSE_PLAN_LABELS[p.licenseType] || p.licenseType : 'Sans licence'}</div>
                   </td>
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">{formatMoney(p.price, cur)}</td>
@@ -187,18 +211,30 @@ export function CatalogueView({
                   <td className="px-4 py-2.5 text-right font-mono tabular-nums">{activeLicenseCount(p.id)}</td>
                   <td className="px-4 py-2.5"><StatusLabel label={p.status} /></td>
                   <td className="px-4 py-2.5">
-                    {canWrite && (
-                      <div className="flex justify-end gap-1.5">
-                        <Button size="sm" variant="secondary" onClick={() => setModal({ open: true, editing: p })}>Modifier</Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onUpdate(p.id, { status: p.status === 'actif' ? 'inactif' : 'actif' })}
-                        >
-                          {p.status === 'actif' ? 'Désactiver' : 'Activer'}
+                    <div className="flex justify-end gap-1">
+                      {onCreateQuoteForProduct && (
+                        <Button size="sm" variant="ghost" onClick={() => onCreateQuoteForProduct(p)} title="Créer un devis avec cette application">
+                          <FileText className="h-3.5 w-3.5" />
                         </Button>
-                      </div>
-                    )}
+                      )}
+                      {onEmitLicenseForProduct && (
+                        <Button size="sm" variant="ghost" onClick={() => onEmitLicenseForProduct(p)} title="Émettre une licence pour cette application">
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                      {canWrite && (
+                        <>
+                          <Button size="sm" variant="secondary" onClick={() => setModal({ open: true, editing: p })}>Modifier</Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onUpdate(p.id, { status: p.status === 'actif' ? 'inactif' : 'actif' })}
+                          >
+                            {p.status === 'actif' ? 'Désactiver' : 'Activer'}
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -212,6 +248,11 @@ export function CatalogueView({
       {modal.open && (
         <ProductFormModal
           editing={modal.editing}
+          categoryOptions={categoryOptions}
+          onAddCategory={(next) => {
+            const updated = addCustomProductCategory(next);
+            setCustomCategories(updated);
+          }}
           onClose={() => setModal({ open: false, editing: null })}
           onSubmit={async (d) => {
             const ok = modal.editing ? await onUpdate(modal.editing.id, d) : await onCreate(d);
@@ -225,10 +266,14 @@ export function CatalogueView({
 
 function ProductFormModal({
   editing,
+  categoryOptions,
+  onAddCategory,
   onClose,
   onSubmit,
 }: {
   editing: ProductRecord | null;
+  categoryOptions: string[];
+  onAddCategory: (category: string) => void;
   onClose: () => void;
   onSubmit: (d: {
     identifiant: string;
@@ -268,6 +313,17 @@ function ProductFormModal({
     status: editing?.status || ('actif' as 'actif' | 'inactif'),
   });
   const [busy, setBusy] = useState(false);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+
+  const handleSaveNewCat = () => {
+    const clean = newCatInput.trim();
+    if (!clean) return;
+    onAddCategory(clean);
+    setF((prev) => ({ ...prev, category: clean }));
+    setNewCatInput('');
+    setAddingCat(false);
+  };
 
   return (
     <Modal open title={editing ? `Modifier ${editing.identifiant}` : 'Nouvelle application / prestation'} onClose={onClose} size="lg">
@@ -293,7 +349,49 @@ function ProductFormModal({
               </Select>
             </Field>
           )}
-          <Field label="Catégorie"><Input value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} /></Field>
+          <Field label="Catégorie">
+            {!addingCat ? (
+              <div className="flex gap-1.5">
+                <Select
+                  value={f.category}
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') {
+                      setAddingCat(true);
+                    } else {
+                      setF({ ...f, category: e.target.value });
+                    }
+                  }}
+                >
+                  <option value="">— Choisir une catégorie —</option>
+                  {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                  <option value="__new__">+ Ajouter une nouvelle catégorie…</option>
+                </Select>
+                <Button type="button" size="sm" variant="secondary" onClick={() => setAddingCat(true)} title="Nouvelle catégorie">
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex gap-1.5">
+                <Input
+                  autoFocus
+                  placeholder="Ex : Éducation, Agro, Santé…"
+                  value={newCatInput}
+                  onChange={(e) => setNewCatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSaveNewCat();
+                    } else if (e.key === 'Escape') {
+                      setAddingCat(false);
+                      setNewCatInput('');
+                    }
+                  }}
+                />
+                <Button type="button" size="sm" variant="primary" onClick={handleSaveNewCat}>Ajouter</Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => { setAddingCat(false); setNewCatInput(''); }}>Annuler</Button>
+              </div>
+            )}
+          </Field>
           <Field label="Prix (Ar) *"><Input type="number" min="0" step="any" required value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></Field>
           <Field label="Formule licence par défaut">
             <Select value={f.licenseType} onChange={(e) => setF({ ...f, licenseType: e.target.value })}>

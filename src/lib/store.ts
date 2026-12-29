@@ -93,7 +93,38 @@ import { loadLocalAppearance, sanitizeAppearancePref, saveLocalAppearance } from
 const WORKSPACE_STORAGE_KEY = 'appforge_workspace_v2';
 const ACTIVE_OPERATOR_KEY = 'appforge_active_operator_uid_v1';
 const LOCAL_AI_CONV_KEY = 'appforge_ai_conversations_local_v1';
+const CUSTOM_PRODUCT_CATEGORIES_KEY = 'appforge_custom_product_categories_v1';
 const MAX_AUDIT_ENTRIES = 600;
+
+export function getCustomProductCategories(): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(CUSTOM_PRODUCT_CATEGORIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.map((v) => cleanStr(v, 80)).filter(Boolean)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function addCustomProductCategory(category: string): string[] {
+  const clean = cleanStr(category, 80);
+  if (!clean) return getCustomProductCategories();
+  const current = getCustomProductCategories();
+  if (current.some((c) => c.toLowerCase() === clean.toLowerCase())) return current;
+  const next = [...current, clean].sort((a, b) => a.localeCompare(b, 'fr'));
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(CUSTOM_PRODUCT_CATEGORIES_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return next;
+}
 
 export const DEFAULT_LOCAL_ADMIN: MemberRecord = {
   id: 'local-admin',
@@ -1096,7 +1127,7 @@ export async function createLicenseRecord(
   _state: WorkspaceState,
   data: {
     productId: string;
-    clientId: string;
+    clientId?: string;
     orderId?: string;
     invoiceId?: string;
     paymentReference?: string;
@@ -1110,6 +1141,7 @@ export async function createLicenseRecord(
     features?: string[];
     expiresAt?: string;
     workerSynced?: boolean;
+    freeDirect?: boolean;
     notes?: string;
     maskedKey?: string;
   }
@@ -1118,30 +1150,38 @@ export async function createLicenseRecord(
   const ws = readRawWorkspace();
   const product = ws.products.find((p) => p.id === data.productId);
   if (!product) fail('Application / produit introuvable.');
-  if (!ws.clients.some((c) => c.id === data.clientId)) fail('Client introuvable.');
+  const cleanClientId = cleanStr(data.clientId, 128);
+  if (cleanClientId && !ws.clients.some((c) => c.id === cleanClientId)) fail('Client introuvable.');
   const maxDevices = Math.round(parseStrictNumber(data.maxDevices, 'Appareils max', { min: 1, max: 10 }));
+  const isOwner = data.type === 'owner' || data.licenseMode === 'owner_master';
+  const isFreeOrInternal =
+    isOwner ||
+    data.type === 'test_day' ||
+    data.type === 'essai 7 jours' ||
+    Boolean(data.freeDirect);
+
   const err = validateLicenseEmission({
     product,
     plan: data.type,
     licenseMode: data.licenseMode,
     maxDevices,
     paymentReference: data.paymentReference,
+    freeDirect: isFreeOrInternal,
   });
   if (err) fail(err);
 
-  const isCommercial = !['owner', 'test_day', 'essai 7 jours'].includes(data.type);
-  if (isCommercial) {
+  if (!isFreeOrInternal) {
     const refClean = cleanStr(data.paymentReference, 100).toLowerCase();
     const matchingPays = ws.payments.filter(
       (p) => p.reference.trim().toLowerCase() === refClean || p.number.trim().toLowerCase() === refClean
     );
     if (matchingPays.length > 0 && !matchingPays.some((p) => p.status === 'confirmé')) {
-      fail('Règle V3 : ce paiement est encore en attente ou rejeté. La Direction doit le confirmer avant d’émettre la licence.');
+      fail('Ce paiement est encore en attente ou rejeté. Confirmez-le ou cochez « Attribution directe / gratuite ».');
     }
     if (data.invoiceId) {
       const invConfirmed = ws.payments.some((p) => p.invoiceId === data.invoiceId && p.status === 'confirmé');
       if (!invConfirmed) {
-        fail('Règle V3 : la facture liée ne comporte aucun paiement confirmé.');
+        fail('La facture liée ne comporte aucun paiement confirmé.');
       }
     }
   }
@@ -1165,6 +1205,7 @@ export async function createLicenseRecord(
   const number = nextLocalSequence(ws, 'LIC');
   const id = sanitizeId(uid());
   const licenseKey = data.maskedKey || (data.workerSynced ? `CF-SYNC-${number}` : generateLicenseKey(ws.config.licensePrefix));
+  const defaultRef = isOwner ? 'OWNER-LIBRE' : data.type === 'test_day' ? 'TEST-INTERNE' : isFreeOrInternal ? 'GRATUIT-DIRECT' : '';
 
   ws.licenses.push({
     id,
@@ -1174,10 +1215,10 @@ export async function createLicenseRecord(
     productId: product.id,
     productCode: product.identifiant,
     productName: product.name,
-    clientId: data.clientId,
+    clientId: cleanClientId,
     orderId: cleanStr(data.orderId, 128),
     invoiceId: cleanStr(data.invoiceId, 128),
-    paymentReference: cleanStr(data.paymentReference, 100),
+    paymentReference: cleanStr(data.paymentReference, 100) || defaultRef,
     type: data.type,
     licenseMode: data.licenseMode,
     status: 'active',
@@ -1196,14 +1237,28 @@ export async function createLicenseRecord(
       {
         at: issuedAt,
         stage: 'Créée',
-        comment: data.workerSynced ? 'Émise via Worker Cloudflare V3' : 'Dossier commercial local (non activé Cloudflare)',
+        comment: data.workerSynced
+          ? 'Émise via Worker Cloudflare V3'
+          : isFreeOrInternal
+            ? 'Créée directement (interne / gratuit / famille)'
+            : 'Dossier commercial local',
         by: member.name,
       },
     ],
   });
   appendAuditEntry(ws, member, 'création licence', 'licences', `${number} · ${product.identifiant} (${data.licenseMode})`);
   persistRawWorkspace(ws);
-  return { id, number };
+  return { id, number, licenseKey };
+}
+
+export async function deleteLicenseRecord(member: MemberRecord, licenseId: string): Promise<void> {
+  assertRole(member, 'licences', 'w');
+  const ws = readRawWorkspace();
+  const target = ws.licenses.find((l) => l.id === licenseId);
+  if (!target) fail('Licence introuvable.');
+  ws.licenses = ws.licenses.filter((l) => l.id !== licenseId);
+  appendAuditEntry(ws, member, 'suppression définitive', 'licences', `${target.number} · ${target.productCode} (${target.licenseKey})`);
+  persistRawWorkspace(ws);
 }
 
 export async function updateLicenseRecord(

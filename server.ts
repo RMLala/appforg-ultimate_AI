@@ -223,6 +223,14 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '256kb' }));
 
+  // Public non-secret status check so UI can guide users to Settings > Secrets if unconfigured
+  app.get('/api/ai/status', (_req, res) => {
+    res.json({
+      configured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0),
+      model: MODEL_ID,
+    });
+  });
+
   // Auth middleware for all AI routes
   app.use('/api/ai', async (req, res, next) => {
     const user = await verifyFirebaseUser(req);

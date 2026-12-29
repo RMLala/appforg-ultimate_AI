@@ -133,9 +133,21 @@ test('validateLicenseEmission vérifie paiement confirmé, collaboration et owne
   };
   assert.ok(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'individual', maxDevices: 2, paymentReference: '' }));
   assert.ok(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'collaborative', maxDevices: 2, paymentReference: 'MV-1' }));
-  assert.ok(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'owner_master', maxDevices: 1, paymentReference: 'MV-1' }));
+  assert.equal(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'owner_master', maxDevices: 1, paymentReference: '' }), null);
   assert.equal(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'individual', maxDevices: 3, paymentReference: 'MV-1' }), null);
+  assert.equal(validateLicenseEmission({ product: prod, plan: 'annual', licenseMode: 'individual', maxDevices: 2, paymentReference: '', freeDirect: true }), null);
+  assert.equal(validateLicenseEmission({ product: prod, plan: 'test_day', licenseMode: 'individual', maxDevices: 1, paymentReference: '' }), null);
   assert.equal(validateLicenseEmission({ product: prod, plan: 'owner', licenseMode: 'owner_master', maxDevices: 1 }), null);
+  assert.equal(
+    validateLicenseEmission({
+      product: { ...prod, status: 'inactif', maxDevices: 2 },
+      plan: 'owner',
+      licenseMode: 'owner_master',
+      maxDevices: 10,
+      paymentReference: '',
+    }),
+    null
+  );
 });
 
 test('computeLicenseExpiry utilise 7 jours (168 h) pour essai 7 jours', () => {

@@ -76,14 +76,15 @@ const TOPICS: GuideTopic[] = [
   },
   {
     id: 'd1_external',
-    title: 'Visibilité & édition totale Cloudflare D1 (toutes applications)',
+    title: 'Licences libres (Owner / Test / Famille), copie & suppression D1',
     category: 'Licences & Cloud D1',
     summary:
-      'Consultez, filtrez, modifiez et importez toutes les licences présentes dans Cloudflare D1, y compris celles créées depuis vos autres applications.',
+      'Créez des licences directement sans devis ni paiement (owner, test interne, famille), copiez le code en 1 clic, supprimez les licences obsolètes et consultez toutes vos applications Cloudflare D1.',
     steps: [
-      'Dans Licences & Cloud V3, déverrouillez votre coffre PIN (ou saisissez votre jeton en mémoire) : toutes les applications et jusqu’à 500 licences D1 se chargent automatiquement.',
-      'Cliquez sur « Détails / Éditer » sur n’importe quelle licence D1 (même issue d’une autre application) pour voir ses appareils enregistrés, ses quotas Cloud, le JSON brut et modifier client, e-mail, téléphone, formule, mode V3, expiration ou statut.',
-      'Utilisez « Synchroniser Apps D1 → Catalogue » et « Tout importer D1 → Local » pour rapatrier automatiquement applications, clients et licences D1 dans votre espace local.',
+      'Émission directe : le propriétaire (owner / owner_master), les tests internes (test_day) et les attributions directes/gratuites (famille, démo) n’exigent ni devis ni preuve de paiement.',
+      'Code licence & suppression : le tableau de bord affiche les codes émis depuis cet appareil avec copie en 1 clic (préfixe/ID pour les anciennes licences D1). Le bouton Corbeille permet la suppression définitive avec confirmation.',
+      'La connexion Worker Cloudflare (et son coffre PIN/biométrie) se trouve désormais dans l’onglet dédié « Connexion Worker / Coffre », laissant un tableau de bord KPI compact en tête.',
+      'Sur Cloudflare D1, utilisez le filtre Formule (en plus de Application, Statut, Mode V3 et Tri) et « Synchroniser Apps D1 → Catalogue » pour lier vos modules.',
     ],
     targetRoute: 'licences',
     actionLabel: 'Ouvrir Licences & Cloud V3',
@@ -96,9 +97,9 @@ const TOPICS: GuideTopic[] = [
       'Le cahier des charges (CDC) est stocké comme fiche structurée et lié bidirectionnellement au devis : il s’imprime en annexe A4 et s’ajoute au partage WhatsApp/Messenger.',
     steps: [
       'Depuis le Studio de conception (étape 6), cliquez sur « Créer un devis pré-rempli » : le devis lie automatiquement le dossier CDC.',
-      'Dans tout devis nouveau ou brouillon, vous pouvez aussi choisir manuellement un cahier des charges dans le bloc « Cahier des charges associé (Annexe devis) » et cocher « Intégrer ce cahier des charges en annexe ».',
-      'Dans l’aperçu d’impression d’un devis, une case à cocher permet d’inclure ou masquer l’annexe technique sur une nouvelle page A4.',
-      'Dans la fenêtre Partager (WhatsApp / Messenger / Texte), le résumé du cahier des charges annexé est automatiquement ajouté au message du devis (activable/désactivable).',
+      'Dans tout devis nouveau ou brouillon, sélectionnez vos applications (actives ou inactives avec prix affiché) ou rattachez un cahier des charges en annexe.',
+      'Dans le Catalogue, choisissez une catégorie dans la liste déroulante ou ajoutez une nouvelle catégorie réutilisable, et créez un devis ou une licence directement depuis la ligne produit.',
+      'Dans la fenêtre Partager (WhatsApp / Messenger / Texte), le résumé du cahier des charges annexé est automatiquement ajouté au message du devis.',
     ],
     targetRoute: 'conception',
     actionLabel: 'Ouvrir le Studio de conception',
@@ -120,18 +121,18 @@ const TOPICS: GuideTopic[] = [
   },
   {
     id: 'ai_backup',
-    title: 'Assistant IA, Clé client & Sauvegarde Download/backup',
-    category: 'IA & Sauvegardes',
+    title: 'Assistant IA (clé serveur), Verrou PIN/Biométrie & Backup',
+    category: 'IA & Sécurité',
     summary:
-      'Connectez Google uniquement pour l’Assistant IA (avec guide et lien pour obtenir une clé Gemini sur Google AI Studio dans vos apps déployées), comparez Local vs Cloud anti-suppression et exportez vers Download/backup.',
+      'Configurez votre clé API Gemini côté serveur, protégez l’ouverture de l’application par code PIN 4 chiffres + biométrie, et sauvegardez dans Download/backup.',
     steps: [
-      'Ouvrez « Assistant IA » depuis la barre supérieure ou depuis Conception/Licences : connectez votre compte Google dédié IA pour interroger le modèle et archiver vos conversations.',
-      'Pour les applications générées via Studio de conception : vous pouvez intégrer le guidage complet permettant à chaque client d’obtenir sa propre clé API Gemini sur https://aistudio.google.com/apikey et de la configurer via proxy serveur sécurisé.',
-      'Dans Paramètres & Sauvegardes → Sauvegardes, utilisez le comparateur Local vs Cloud anti-suppression pour détecter tout écart et lancer une fusion additive sans jamais effacer de dossiers locaux.',
+      'Clé API Gemini : pour votre sécurité, la clé n’est jamais saisie dans l’interface web. Obtenez votre clé sur https://aistudio.google.com/apikey et ajoutez-la sous GEMINI_API_KEY dans Settings → Secrets (proxy /api/ai/*).',
+      'Verrou d’ouverture PIN & Biométrie : dans Paramètres → Sécurité & PIN, activez le code PIN à 4 chiffres (chiffré PBKDF2 SHA-256), le reverrouillage au retour et la biométrie si votre appareil la prend en charge.',
+      'Dans Paramètres → Sauvegardes, utilisez le comparateur Local vs Cloud anti-suppression pour détecter tout écart et lancer une fusion additive sans jamais effacer de dossiers locaux.',
       'Le bouton « Sauvegarder » enregistre un instantané dans le navigateur et écrit automatiquement dans Download/backup sur Android (Capacitor) ou dans votre dossier Backup / Téléchargements sur navigateur/PWA.',
     ],
     targetRoute: 'admin',
-    actionLabel: 'Gérer les sauvegardes et paramètres',
+    actionLabel: 'Ouvrir Paramètres & Sécurité',
   },
 ];
 

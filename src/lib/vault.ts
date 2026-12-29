@@ -64,8 +64,37 @@ export class VaultError extends Error {
   }
 }
 
+function normalizeUid(uid: string): string {
+  return (uid || '').trim() || 'local-admin';
+}
+
 function vaultKey(uid: string): string {
-  return `${VAULT_STORAGE_PREFIX}${uid}`;
+  return `${VAULT_STORAGE_PREFIX}${normalizeUid(uid)}`;
+}
+
+function isInIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function isCapacitorAndroidWebView(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string } };
+  if (win.Capacitor?.isNativePlatform?.() && win.Capacitor?.getPlatform?.() === 'android') return true;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  return /Android/i.test(ua) && /; wv\)/i.test(ua);
+}
+
+function getSafeRpId(): string | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const host = window.location.hostname;
+  if (!host) return undefined;
+  // IP addresses are rejected as rpId by WebAuthn spec
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.includes(':')) return undefined;
+  return host;
 }
 
 function toB64(bytes: Uint8Array): string {
@@ -285,7 +314,27 @@ export async function getBiometricCapabilities(): Promise<BiometricCapabilities>
       cryptoSupported,
       indexedDbSupported,
       ready: false,
-      reason: 'Le chiffrement navigateur (WebCrypto / IndexedDB) n’est pas disponible.',
+      reason: 'Le chiffrement local (WebCrypto / IndexedDB) n’est pas disponible.',
+    };
+  }
+  if (isInIframe()) {
+    return {
+      webAuthnSupported,
+      platformAvailable: false,
+      cryptoSupported,
+      indexedDbSupported,
+      ready: false,
+      reason: 'La biométrie est bloquée dans un cadre intégré (aperçu iframe). Ouvrez l’app dans un onglet dédié ou utilisez le code PIN 4 chiffres.',
+    };
+  }
+  if (isCapacitorAndroidWebView() && !webAuthnSupported) {
+    return {
+      webAuthnSupported: false,
+      platformAvailable: false,
+      cryptoSupported,
+      indexedDbSupported,
+      ready: false,
+      reason: 'Ce WebView Android ne prend pas en charge WebAuthn nativement. Le code PIN à 4 chiffres reste 100 % fonctionnel.',
     };
   }
   if (!webAuthnSupported) {
@@ -312,7 +361,9 @@ export async function getBiometricCapabilities(): Promise<BiometricCapabilities>
     ready: platformAvailable,
     reason: platformAvailable
       ? undefined
-      : 'Aucun capteur biométrique plateforme (Touch ID, Face ID, Windows Hello ou empreinte) détecté dans ce contexte.',
+      : isCapacitorAndroidWebView()
+        ? 'Capteur biométrique non exposé au WebView Android (fréquent sur certains appareils). Utilisez votre code PIN à 4 chiffres.'
+        : 'Aucun capteur biométrique plateforme (empreinte, Face ID, Touch ID, Windows Hello) détecté.',
   };
 }
 
@@ -401,10 +452,17 @@ function friendlyWebAuthnError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   const name = err instanceof Error ? err.name : '';
   if (name === 'NotAllowedError' || msg.toLowerCase().includes('notallowed')) {
-    return 'Vérification biométrique annulée ou bloquée dans cet aperçu intégré. Utilisez votre code PIN à 4 chiffres (ou ouvrez l’application dans un onglet dédié).';
+    return isInIframe()
+      ? 'Biométrie bloquée dans cet aperçu intégré. Ouvrez l’application dans un onglet dédié ou utilisez votre code PIN à 4 chiffres.'
+      : isCapacitorAndroidWebView()
+        ? 'Biométrie annulée ou refusée par Android WebView. Utilisez votre code PIN à 4 chiffres.'
+        : 'Vérification biométrique annulée ou expirée. Utilisez votre code PIN à 4 chiffres.';
   }
-  if (name === 'SecurityError' || msg.toLowerCase().includes('publickey-credentials')) {
-    return 'La biométrie est restreinte dans ce cadre sécurisé. Utilisez votre code PIN à 4 chiffres.';
+  if (name === 'SecurityError' || msg.toLowerCase().includes('publickey-credentials') || msg.toLowerCase().includes('rp id')) {
+    return 'Domaine ou WebView restreint pour WebAuthn. Le code PIN à 4 chiffres fonctionne normalement.';
+  }
+  if (name === 'NotSupportedError' || name === 'InvalidStateError') {
+    return 'Clé biométrique incompatible avec ce contexte. Utilisez le code PIN puis réactivez la biométrie.';
   }
   return `Biométrie indisponible : ${msg}`;
 }
@@ -425,19 +483,23 @@ export async function enableBiometricForVault(
   }
 
   const userBytes = new Uint8Array(
-    await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(uid))
+    await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizeUid(uid)))
   );
   const challenge = window.crypto.getRandomValues(new Uint8Array(32));
+  const rpId = getSafeRpId();
 
   let cred: Credential | null = null;
   try {
     cred = await navigator.credentials.create({
       publicKey: {
         challenge: challenge as BufferSource,
-        rp: { name: 'AppForge Studio Business Ultimate' },
+        rp: {
+          name: 'AppForge Studio Business Ultimate',
+          ...(rpId ? { id: rpId } : {}),
+        },
         user: {
           id: userBytes as BufferSource,
-          name: userInfo.email || uid,
+          name: userInfo.email || normalizeUid(uid),
           displayName: userInfo.name || 'Administrateur AppForge',
         },
         pubKeyCredParams: [
@@ -446,7 +508,7 @@ export async function enableBiometricForVault(
         ],
         authenticatorSelection: {
           authenticatorAttachment: 'platform',
-          userVerification: 'required',
+          userVerification: 'preferred',
           residentKey: 'preferred',
         },
         timeout: 60000,
@@ -494,20 +556,21 @@ export async function unlockVaultWithBiometric(uid: string): Promise<VaultSecret
 
   const challenge = window.crypto.getRandomValues(new Uint8Array(32));
   const credId = fromB64(rec.biometric.credIdB64);
+  const rpId = getSafeRpId();
 
   let assertion: Credential | null = null;
   try {
     assertion = await navigator.credentials.get({
       publicKey: {
         challenge: challenge as BufferSource,
+        ...(rpId ? { rpId } : {}),
         allowCredentials: [
           {
             type: 'public-key',
             id: credId as BufferSource,
-            transports: ['internal'],
           },
         ],
-        userVerification: 'required',
+        userVerification: 'preferred',
         timeout: 60000,
       },
     });

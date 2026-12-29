@@ -38,6 +38,7 @@ export function CrmView({
   onCreateClient,
   onUpdateClient,
   onNewQuoteForClient,
+  onEmitLicenseForClient,
   onStartBlueprint,
   onShareClient,
 }: {
@@ -49,6 +50,7 @@ export function CrmView({
   onCreateClient: (d: { type: 'entreprise' | 'particulier'; name: string; contact: string; email: string; phone: string; nif: string; stat: string; address: string }) => Promise<boolean>;
   onUpdateClient: (id: string, d: { type: 'entreprise' | 'particulier'; name: string; contact: string; email: string; phone: string; nif: string; stat: string; address: string; archived?: boolean }) => Promise<boolean>;
   onNewQuoteForClient: (clientId: string) => void;
+  onEmitLicenseForClient?: (clientId: string) => void;
   onStartBlueprint?: (preset: { leadId?: string; clientId?: string }) => void;
   onShareClient?: (client: ClientRecord) => void;
 }) {
@@ -476,6 +478,14 @@ export function CrmView({
             onNewQuoteForClient(detailClient.id);
             setDetailClient(null);
           }}
+          onEmitLicense={
+            onEmitLicenseForClient
+              ? () => {
+                  onEmitLicenseForClient(detailClient.id);
+                  setDetailClient(null);
+                }
+              : undefined
+          }
           onStartBlueprint={
             onStartBlueprint
               ? () => {
@@ -654,6 +664,7 @@ function Client360Modal({
   canWriteDesign,
   onClose,
   onNewQuote,
+  onEmitLicense,
   onStartBlueprint,
   onShareClient,
   onToggleArchive,
@@ -665,6 +676,7 @@ function Client360Modal({
   canWriteDesign: boolean;
   onClose: () => void;
   onNewQuote: () => void;
+  onEmitLicense?: () => void;
   onStartBlueprint?: () => void;
   onShareClient?: () => void;
   onToggleArchive: () => Promise<void>;
@@ -723,6 +735,11 @@ function Client360Modal({
             {onStartBlueprint && canWriteDesign && (
               <Button size="sm" variant="secondary" onClick={onStartBlueprint}>
                 <Sparkles className="h-3.5 w-3.5" /> Concevoir
+              </Button>
+            )}
+            {onEmitLicense && (
+              <Button size="sm" variant="secondary" onClick={onEmitLicense}>
+                + Licence
               </Button>
             )}
             {canWriteSales && <Button size="sm" variant="primary" onClick={onNewQuote}>+ Devis</Button>}

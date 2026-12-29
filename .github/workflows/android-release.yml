@@ -250,14 +250,6 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
-      - name: Publier l'APK Release signé (artefact ZIP non compressé)
-        uses: actions/upload-artifact@v4
-        with:
-          name: appforge-studio-${{ steps.meta.outputs.version }}-android-release-apk
-          path: android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk
-          compression-level: 0
-          retention-days: 30
-
       - name: Publier l'APK direct sans ZIP (GitHub Releases)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -266,7 +258,8 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
             RELEASE_TAG="${{ github.ref_name }}"
           fi
-          APK_FILE="android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
+          APK_NAME="appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
+          APK_FILE="android/app/build/outputs/apk/release/$APK_NAME"
           SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
           NOTES="APK Android Release signé ($RELEASE_TAG) — téléchargement direct sans ZIP. SHA-256 : \`$SHA256\`"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
@@ -278,3 +271,9 @@ jobs:
               --notes "$NOTES" \
               --latest
           fi
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${APK_NAME}"
+          {
+            echo "### Téléchargement direct APK (sans ZIP)"
+            echo "- [$APK_NAME]($DIRECT_URL)"
+            echo "- SHA-256 : \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"

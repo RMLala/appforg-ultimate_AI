@@ -3,7 +3,9 @@ import type { User } from 'firebase/auth';
 import {
   Check,
   Copy,
+  ExternalLink,
   History,
+  KeyRound,
   Loader2,
   LogIn,
   LogOut,
@@ -85,7 +87,27 @@ export function AiAssistantDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [showGeminiInfo, setShowGeminiInfo] = useState(false);
+  const [geminiStatus, setGeminiStatus] = useState<{ configured: boolean; model?: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void fetch('/api/ai/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.configured === 'boolean') {
+          setGeminiStatus(data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setGeminiStatus(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const markCopied = (key: string, text: string, label: string) => {
     void navigator.clipboard?.writeText(text);
@@ -292,23 +314,61 @@ export function AiAssistantDrawer({
               </button>
             </div>
 
-            {view === 'chat' && messages.length > 0 && (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() =>
-                  markCopied(
-                    'all-chat',
-                    formatTranscriptMarkdown(messages, activeTitle || 'Conversation Assistant IA'),
-                    'Toute la conversation copiée.'
-                  )
-                }
+                onClick={() => setShowGeminiInfo((v) => !v)}
                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                title="Informations sur la clé API Gemini côté serveur"
               >
-                {copiedKey === 'all-chat' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                <span>{copiedKey === 'all-chat' ? 'Copié' : 'Tout copier'}</span>
+                <KeyRound className="h-3 w-3 text-blue-600 dark:text-blue-400" />
+                <span>API Gemini</span>
               </button>
-            )}
+              {view === 'chat' && messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    markCopied(
+                      'all-chat',
+                      formatTranscriptMarkdown(messages, activeTitle || 'Conversation Assistant IA'),
+                      'Toute la conversation copiée.'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  {copiedKey === 'all-chat' ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  <span>{copiedKey === 'all-chat' ? 'Copié' : 'Tout copier'}</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {showGeminiInfo && (
+            <div className="mt-2.5 rounded-xl border border-blue-200 bg-blue-50/70 p-3 text-xs text-slate-700 space-y-2 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">Configuration API Gemini (serveur sécurisé)</span>
+                <span className={`font-mono text-[11px] font-semibold ${geminiStatus?.configured ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                  {geminiStatus === null ? 'Vérification…' : geminiStatus.configured ? 'Clé serveur active' : 'Clé à configurer'}
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                Pour des raisons de sécurité, votre clé API Gemini n’est jamais saisie ni stockée dans le navigateur. Elle est gérée uniquement côté serveur via le proxy <code className="font-mono">/api/ai/*</code>.
+              </p>
+              <ol className="list-decimal space-y-1 pl-4 text-[11px] text-slate-600 dark:text-slate-300">
+                <li>Créez ou copiez votre clé API sur Google AI Studio.</li>
+                <li>Ajoutez-la sous le nom <code className="font-mono font-semibold">GEMINI_API_KEY</code> dans <strong>Settings → Secrets</strong> de votre hébergement / projet (ou dans votre fichier <code className="font-mono">.env</code> serveur).</li>
+                <li>Relancez le serveur pour activer immédiatement votre clé.</li>
+              </ol>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-700"
+              >
+                <ExternalLink className="h-3 w-3" /> Obtenir une clé API Gemini (Google AI Studio)
+              </a>
+            </div>
+          )}
         </div>
 
         {/* Body */}

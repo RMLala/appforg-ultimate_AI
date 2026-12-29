@@ -596,7 +596,24 @@ export function validateProductPolicy(policy: {
   return null;
 }
 
-/** Strict 4-digit numeric PIN validation for local token vault */
+/** Default curated application categories for the Catalogue selector */
+export const DEFAULT_PRODUCT_CATEGORIES = [
+  'Gestion commerciale',
+  'Caisse / POS',
+  'Stock & Logistique',
+  'Santé / Pharmacie',
+  'Éducation & Formation',
+  'Restauration / Hôtel',
+  'Immobilier / Location',
+  'Finance / Microfinance',
+  'CRM & Services',
+  'Production & Industrie',
+  'Utilitaires & Productivité',
+  'Conception guidée',
+  'Autre',
+] as const;
+
+/** Strict 4-digit numeric PIN validation for local token vault & app lock */
 export function isValidPin4(pin: unknown): boolean {
   return typeof pin === 'string' && /^\d{4}$/.test(pin);
 }
@@ -608,22 +625,31 @@ export function validateLicenseEmission(params: {
   licenseMode: LicenseMode;
   maxDevices: number;
   paymentReference?: string;
+  freeDirect?: boolean;
 }): string | null {
-  if (params.product.status !== 'actif') return 'Le produit sélectionné est inactif.';
-  const cap = Math.min(10, Math.max(1, params.product.maxDevices || 10));
+  const isOwner = params.plan === 'owner' || params.licenseMode === 'owner_master';
+  const isInternal =
+    isOwner ||
+    params.plan === 'test_day' ||
+    params.plan === 'essai 7 jours' ||
+    Boolean(params.freeDirect);
+
+  if (!isOwner && params.product.status !== 'actif') {
+    return 'Le produit sélectionné est inactif.';
+  }
+  const cap = isOwner ? 10 : Math.min(10, Math.max(1, params.product.maxDevices || 10));
   if (!Number.isInteger(params.maxDevices) || params.maxDevices < 1 || params.maxDevices > cap) {
-    return `Le nombre d’appareils doit être compris entre 1 et ${cap} (plafond produit).`;
+    return `Le nombre d’appareils doit être compris entre 1 et ${cap}${isOwner ? '.' : ' (plafond produit).'}`;
   }
-  const isInternal = params.plan === 'owner' || params.plan === 'test_day' || params.plan === 'essai 7 jours';
   if (!isInternal && !String(params.paymentReference || '').trim()) {
-    return 'Règle V3 : une référence de paiement confirmé est obligatoire pour une licence client.';
+    return 'Une référence de paiement confirmé est requise pour une licence commerciale (ou cochez « Attribution directe / gratuite »).';
   }
-  if (params.licenseMode === 'collaborative') {
+  if (!isOwner && params.licenseMode === 'collaborative') {
     if (!params.product.cloudEnabled || !params.product.workspaceEnabled || !params.product.collaborationEnabled || (params.product.maxUsers || 1) < 2) {
       return 'La collaboration doit être activée dans la politique du produit avant de créer une licence collaborative.';
     }
   }
-  if (params.licenseMode === 'owner_master' && params.plan !== 'owner') {
+  if (!isOwner && params.licenseMode === 'owner_master' && params.plan !== 'owner') {
     return 'Le mode OWNER MASTER exige la formule interne « owner ».';
   }
   if (params.plan === 'owner' && params.licenseMode !== 'owner_master') {

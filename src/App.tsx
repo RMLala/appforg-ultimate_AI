@@ -8,6 +8,7 @@ import {
   HardDrive,
   KeyRound,
   LayoutDashboard,
+  Lock,
   Menu,
   Moon,
   Palette,
@@ -43,6 +44,12 @@ import {
   type V31ActivationState,
 } from './lib/activation';
 import {
+  getAppLockMeta,
+  isAppUnlockedThisSession,
+  markAppUnlockedThisSession,
+  type AppLockMeta,
+} from './lib/appLock';
+import {
   exportBackupToLocalAndDownloads,
   getAutoBackupEnabled,
   saveLocalBrowserBackup,
@@ -67,6 +74,7 @@ import {
   createProject,
   createQuote,
   deleteBlueprint,
+  deleteLicenseRecord,
   duplicateQuote,
   importBackupToWorkspace,
   loadUserAppearance,
@@ -108,6 +116,7 @@ import { ActivationScreen } from './components/ActivationScreen';
 import { AdminView } from './components/AdminView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { AppearanceModal } from './components/AppearancePanel';
+import { AppLockScreen } from './components/AppLockScreen';
 import { AuditView } from './components/AuditView';
 import { BlueprintView } from './components/BlueprintView';
 import { CatalogueView } from './components/CatalogueView';
@@ -246,6 +255,31 @@ export default function App() {
     editing: null,
   });
   const [blueprintPreset, setBlueprintPreset] = useState<{ leadId?: string; clientId?: string }>({});
+  const [licensePrefill, setLicensePrefill] = useState<{ productId?: string; clientId?: string; nonce: number } | null>(null);
+  const [appLockMeta, setAppLockMeta] = useState<AppLockMeta>(() => getAppLockMeta());
+  const [appLocked, setAppLocked] = useState<boolean>(() => {
+    const m = getAppLockMeta();
+    return m.enabled && !isAppUnlockedThisSession();
+  });
+
+  // Lock on app resume / background return when lockOnResume is enabled
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden' && appLockMeta.enabled && appLockMeta.lockOnResume) {
+        markAppUnlockedThisSession(false);
+        setAppLocked(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [appLockMeta.enabled, appLockMeta.lockOnResume]);
+
+  const handleLockAppNow = useCallback(() => {
+    if (!appLockMeta.enabled) return;
+    markAppUnlockedThisSession(false);
+    setAppLocked(true);
+  }, [appLockMeta.enabled]);
+
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState('');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -486,6 +520,20 @@ export default function App() {
     );
   }
 
+  // Optional 4-digit PIN & biometric launch lock screen
+  if (appLockMeta.enabled && appLocked) {
+    return (
+      <AppErrorBoundary>
+        <AppLockScreen
+          appName={state.config.name || 'AppForge Studio Business Ultimate'}
+          onUnlocked={() => setAppLocked(false)}
+          notify={notify}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </AppErrorBoundary>
+    );
+  }
+
   const navigate = (next: RouteId) => {
     setRoute(next);
     setMobileMenuOpen(false);
@@ -497,9 +545,11 @@ export default function App() {
         {/* Desktop Sidebar */}
         <aside className="hidden w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
           <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5 dark:border-slate-800">
-            <div className="accent-bg flex h-8 w-8 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold text-white">
-              AF
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="AppForge Studio"
+              className="h-8 w-8 shrink-0 rounded-lg object-cover ring-1 ring-slate-200 dark:ring-slate-700"
+            />
             <div className="min-w-0">
               <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
                 {state.config.name || 'AppForge Studio Business Ultimate'}
@@ -569,6 +619,17 @@ export default function App() {
               <Button size="sm" variant="secondary" className="flex-1" onClick={() => setForceActivationModal(true)}>
                 <KeyRound className="h-3.5 w-3.5" /> Licence V3.1
               </Button>
+              {appLockMeta.enabled && (
+                <button
+                  type="button"
+                  title="Verrouiller l’application (PIN)"
+                  onClick={handleLockAppNow}
+                  aria-label="Verrouiller l’application"
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  <Lock className="h-4 w-4" />
+                </button>
+              )}
               <button
                 type="button"
                 title="Personnaliser thème & police"
@@ -783,6 +844,10 @@ export default function App() {
                   }
                   onUpdateClient={(id, d) => runAction(() => updateClient(member, id, d), 'Client mis à jour.')}
                   onNewQuoteForClient={(clientId) => setQuoteModal({ open: true, editing: null, defaultClientId: clientId })}
+                  onEmitLicenseForClient={(clientId) => {
+                    setLicensePrefill({ clientId, nonce: Date.now() });
+                    setRoute('licences');
+                  }}
                   onStartBlueprint={(preset) => {
                     setBlueprintPreset(preset);
                     setRoute('conception');
@@ -886,6 +951,25 @@ export default function App() {
                   }
                   onUpdate={(id, d) => runAction(() => updateProduct(member, id, d), 'Produit mis à jour.')}
                   onOpenCloudflareSync={() => navigate('licences')}
+                  onCreateQuoteForProduct={(prod) =>
+                    setQuoteModal({
+                      open: true,
+                      editing: null,
+                      presetLines: [
+                        {
+                          productId: prod.id,
+                          designation: prod.name,
+                          qty: '1',
+                          price: String(prod.price ?? 0),
+                          discount: '0',
+                        },
+                      ],
+                    })
+                  }
+                  onEmitLicenseForProduct={(prod) => {
+                    setLicensePrefill({ productId: prod.id, nonce: Date.now() });
+                    setRoute('licences');
+                  }}
                 />
               ) : currentNav?.id === 'ventes' ? (
                 <SalesView
@@ -950,6 +1034,9 @@ export default function App() {
                   onUpdateLocalLicense={(id, patch, comment) =>
                     runAction(() => updateLicenseRecord(member, state, id, patch, comment), 'Licence mise à jour.')
                   }
+                  onDeleteLocalLicense={(id) =>
+                    runAction(() => deleteLicenseRecord(member, id), 'Licence supprimée définitivement.')
+                  }
                   onSyncCfLicensesToLocal={async (cfLics, cfApps) => {
                     const summary = await syncCfLicensesToLocal(member, cfLics, cfApps);
                     await refresh();
@@ -966,6 +1053,8 @@ export default function App() {
                     setAiInitialPrompt(prompt);
                     setAiDrawerOpen(true);
                   }}
+                  prefillRequest={licensePrefill}
+                  onClearPrefill={() => setLicensePrefill(null)}
                   notify={notify}
                 />
               ) : currentNav?.id === 'operations' ? (
@@ -1012,6 +1101,8 @@ export default function App() {
                       setMember(freshAdmin);
                     }, 'Espace local réinitialisé.');
                   }}
+                  onAppLockChanged={(meta) => setAppLockMeta(meta)}
+                  onLockNow={handleLockAppNow}
                   notify={notify}
                 />
               ) : currentNav?.id === 'journal' ? (
@@ -1067,6 +1158,7 @@ export default function App() {
             presetLines={quoteModal.presetLines}
             presetNotes={quoteModal.presetNotes}
             onClose={() => setQuoteModal({ open: false, editing: null })}
+            onOpenCatalogue={() => setRoute('catalogue')}
             onSave={async (data) => {
               if (quoteModal.editing) {
                 return runAction(() => updateDraftQuote(member, state, quoteModal.editing!.id, data), 'Devis brouillon mis à jour.');

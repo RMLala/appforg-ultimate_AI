@@ -44,6 +44,8 @@ import {
   testConnection,
 } from '../lib/firebase';
 import type { CompanyConfig, MemberRecord, Role, UserAppearancePref, WorkspaceState } from '../types';
+import type { AppLockMeta } from '../lib/appLock';
+import { AppLockSettingsCard } from './AppLockSettingsCard';
 import { AppearanceControls } from './AppearancePanel';
 import {
   Button,
@@ -57,7 +59,7 @@ import {
   Textarea,
 } from './ui';
 
-type AdminTab = 'entreprise' | 'apparence' | 'equipe' | 'permissions' | 'paiements' | 'sauvegarde' | 'apropos';
+type AdminTab = 'entreprise' | 'securite' | 'apparence' | 'equipe' | 'permissions' | 'paiements' | 'sauvegarde' | 'apropos';
 
 export function AdminView({
   state,
@@ -79,6 +81,8 @@ export function AdminView({
   onImportBackup,
   onSeedDemo,
   onResetWorkspace,
+  onAppLockChanged,
+  onLockNow,
   notify,
 }: {
   state: WorkspaceState;
@@ -100,6 +104,8 @@ export function AdminView({
   onImportBackup: (backup: ValidatedBackup) => Promise<boolean>;
   onSeedDemo: () => Promise<void>;
   onResetWorkspace?: () => Promise<void>;
+  onAppLockChanged?: (meta: AppLockMeta) => void;
+  onLockNow?: () => void;
   notify: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }) {
   const canWrite = can(member.role, 'admin', 'w');
@@ -310,6 +316,7 @@ export function AdminView({
         onChange={setTab}
         tabs={[
           { id: 'entreprise', label: 'Entreprise & Worker V3' },
+          { id: 'securite', label: 'Sécurité & PIN' },
           { id: 'apparence', label: 'Thème, Police & Firebase' },
           { id: 'equipe', label: 'Équipe & invitations', count: state.members.length },
           { id: 'permissions', label: 'Matrice des droits' },
@@ -318,6 +325,17 @@ export function AdminView({
           { id: 'apropos', label: 'Guide & Diagnostic' },
         ]}
       />
+
+      {tab === 'securite' && (
+        <div className="space-y-4">
+          <AppLockSettingsCard
+            displayName={member.name}
+            onChanged={onAppLockChanged}
+            onLockNow={onLockNow}
+            notify={notify}
+          />
+        </div>
+      )}
 
       {tab === 'entreprise' && (
         <div className="space-y-4">
