@@ -18,17 +18,17 @@ export const BLUEPRINT_SECTORS = [
 export const BLUEPRINT_PLATFORMS = [
   'Web SPA (React + TypeScript + Vite)',
   'PWA installable (mobile & bureau)',
-  'Android (APK / API 29)',
+  'Android APK signé (Capacitor 7 · API 29 → 36)',
   'Bureau / Windows',
   'API Backend / Express',
-  'Hors-ligne prioritaire (sync différée)',
+  'Local-first + comparaison Cloud anti-suppression',
 ];
 
 export const BLUEPRINT_STORAGE_MODES = [
+  'Local-first (localStorage) + sauvegarde Download/backup + Cloudflare V3.1',
   'Local uniquement (localStorage / IndexedDB)',
   'Firebase Firestore + Auth',
-  'Cloudflare D1 + R2 (Worker V3)',
-  'Hybride (Firebase métier + Cloudflare V3 licences/Cloud)',
+  'Hybride (Local-first métier + Google/Firebase réservé Assistant IA + Cloudflare V3.1)',
 ];
 
 export const BLUEPRINT_MODULES = [
@@ -93,16 +93,16 @@ export const BLUEPRINT_SECURITY_RULES = [
 ];
 
 export const BLUEPRINT_DELIVERABLES = [
-  'Application web prête à déployer',
-  'APK Android signé (API 29)',
-  'Schéma base de données & règles de sécurité',
+  'PWA installable prête à déployer',
+  'APK Android signé (API 29 → 36 via GitHub Actions)',
+  'Intégration Licence & Cloud AppForge V3.1',
   'Suite de tests automatisés métier',
-  'Intégration Worker Cloudflare V3',
-  'Guide utilisateur & formation client',
+  'Guide utilisateur intégré et actualisé',
   'Code source propre sur dépôt GitHub',
 ];
 
 export const BLUEPRINT_AUTH_MODES = [
+  'Local-first sans blocage Google (Google réservé uniquement à l’Assistant IA + clé API client guidée)',
   'Google Sign-In + invitations par e-mail',
   'E-mail & mot de passe (comptes métier)',
   'Workspace AppForge V3 (Owner / Editor / Viewer)',
@@ -283,13 +283,15 @@ export function defaultBlueprintSpec(overrides: Partial<BlueprintSpec> = {}): Bl
     problem: '',
     offerTier: 'Pro',
     languages: ['Français'],
-    platforms: ['Web SPA (React + TypeScript + Vite)', 'PWA installable (mobile & bureau)'],
-    storageMode: BLUEPRINT_STORAGE_MODES[3],
+    platforms: ['Web SPA (React + TypeScript + Vite)', 'PWA installable (mobile & bureau)', 'Android APK signé (Capacitor 7 · API 29 → 36)', 'Local-first + comparaison Cloud anti-suppression'],
+    storageMode: BLUEPRINT_STORAGE_MODES[0],
     licenseMode: 'individual',
     cloudEnabled: true,
     r2Attachments: false,
     maxUsers: 1,
     maxDevices: 3,
+    includeV31MandatoryGate: true,
+    includeAndroidCiStack: true,
     modules: ['dashboard', 'crm', 'catalog', 'sales', 'payments', 'print', 'rbac', 'audit'],
     customModules: [],
     entities: '',
@@ -312,6 +314,8 @@ export function defaultBlueprintSpec(overrides: Partial<BlueprintSpec> = {}): Bl
       'Sauvegarde / restauration JSON validée',
     ],
     authMode: BLUEPRINT_AUTH_MODES[0],
+    aiClientKeyMode: 'proxy_plus_client_key',
+    includeUserGuide: true,
     securityRules: [
       'Aucun secret, clé API ou jeton admin en clair côté navigateur ni base métier',
       'Validation stricte des entrées et montants (refus de NaN / négatifs)',
@@ -322,7 +326,14 @@ export function defaultBlueprintSpec(overrides: Partial<BlueprintSpec> = {}): Bl
     ],
     acceptanceCriteria: '',
     targetDeadline: '',
-    deliverables: ['Application web prête à déployer', 'Schéma base de données & règles de sécurité', 'Suite de tests automatisés métier', 'Code source propre sur dépôt GitHub'],
+    deliverables: [
+      'PWA installable prête à déployer',
+      'APK Android signé (API 29 → 36 via GitHub Actions)',
+      'Intégration Licence & Cloud AppForge V3.1',
+      'Suite de tests automatisés métier',
+      'Guide utilisateur intégré et actualisé',
+      'Code source propre sur dépôt GitHub',
+    ],
     budgetNote: '',
     estimatedPrice: 0,
     extraNotes: '',
@@ -438,6 +449,33 @@ export function buildBlueprintPrompt(
             ? `Licence collaborative Workspace V3 (Owner/Editor/Viewer, Cloud + Workspace obligatoires, max ${pol.maxUsers} utilisateurs, max ${pol.maxDevices} appareils)`
             : 'Licence OWNER MASTER interne (Product ID dédié)';
 
+  const aiDesc =
+    spec.aiClientKeyMode === 'none'
+      ? 'Pas d’assistant IA embarqué'
+      : spec.aiClientKeyMode === 'proxy_only'
+        ? 'Connexion Google réservée uniquement à l’Assistant IA (sans bloquer l’application au démarrage, appels via proxy serveur /api/*)'
+        : 'Connexion Google réservée uniquement à l’Assistant IA + option clé API Gemini du client (via proxy serveur sécurisé / coffre local chiffré) avec guide pas à pas et lien vers Google AI Studio (https://aistudio.google.com/apikey)';
+
+  const v31ArchLines = spec.includeV31MandatoryGate
+    ? [
+        `- Intégration licence & Cloud Cloudflare AppForge V3.1 (${worker}) :`,
+        `  - Écran d’activation obligatoire au lancement sans mode hors ligne libre (essai 7 jours calculé serveur /v1/trial, clé de licence / OWNER MASTER via /v1/activate, contrôle ECDSA P-256 + /v1/status au démarrage et au retour en ligne).`,
+        `  - Comparaison Local vs Cloud anti-suppression (fusion additive sans jamais effacer d’enregistrements locaux lors d’une restauration).`,
+        `  - Sauvegarde locale vers Download/backup via @capacitor/filesystem (avec repli dossier/téléchargement navigateur).`,
+      ]
+    : [];
+
+  const androidCiLines = spec.includeAndroidCiStack
+    ? [
+        `- Configuration technique Vite & Capacitor : \`import.meta.dirname\` dans \`vite.config.ts\`, \`react-is\` dans \`package.json\`, \`capacitor.config.json\`, PWA manifest + service worker Workbox.`,
+        `- Workflow GitHub Actions Android Release signé API 29 → 36 complet : Node 22 (sans cache npm), Java 21 Temurin (sans cache gradle), \`android.suppressUnsupportedCompileSdk=36\`, installation unique de \`@capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7\`, icônes adaptatives en plein cadre via Pillow (\`--break-system-packages\`), et signature APK release via les 4 secrets d’organisation GitHub (\`KEYSTORE_BASE64\`, \`KEYSTORE_PASSWORD\`, \`KEY_ALIAS\`, \`KEY_PASSWORD\`) avec vérification \`apksigner\`.`,
+      ]
+    : [];
+
+  const guideLine = spec.includeUserGuide
+    ? 'Guide utilisateur intégré et actualisé automatiquement (parcours métier, activation V3.1, IA & clé client, sauvegardes, matrice des rôles).'
+    : 'Documentation externe uniquement.';
+
   if (format === 'client_spec') {
     return `# Cahier des charges fonctionnel — ${name}
 
@@ -455,10 +493,14 @@ export function buildBlueprintPrompt(
 - **Objectif principal :** ${spec.objective || 'À préciser'}
 - **Utilisateurs cibles :** ${spec.audience || 'À préciser'}
 
-## 2. Plateformes et périmètre fonctionnel
+## 2. Plateformes, architecture AppForge V3.1 et périmètre
 - **Supports visés :** ${spec.platforms.join(' · ')}
 - **Hébergement / stockage :** ${spec.storageMode}
 - **Licences & Cloud :** ${licenseDesc}
+- **Assistant IA :** ${aiDesc}
+- **Documentation intégrée :** ${guideLine}
+${v31ArchLines.join('\n')}
+${androidCiLines.join('\n')}
 - **Modules inclus :**
 ${mods.map((m) => `  - ${m}`).join('\n')}
 
@@ -489,14 +531,18 @@ ${spec.extraNotes ? `\n## 6. Notes complémentaires\n${spec.extraNotes}\n` : ''}
     return `Agis en architecte logiciel senior et développeur full-stack TypeScript.
 Conçois et implémente **${name}** (Product ID : \`${code}\`, offre : ${spec.offerTier}) selon la spécification suivante.
 
-## Architecture & stack
+## Architecture, Assistant IA & Stack V3.1 / Android
 - Plateformes : ${spec.platforms.join(', ')}
 - Persistance : ${spec.storageMode}
 - Authentification : ${spec.authMode}
+- Assistant IA : ${aiDesc}
+- Documentation : ${guideLine}
 - Langue UI : ${spec.languages.join(', ')}
-- Worker licences V3 (si applicable) : \`${worker}\`
+- Worker licences V3.1 : \`${worker}\`
 - Politique produit V3 : cloudEnabled=${pol.cloudEnabled}, workspaceEnabled=${pol.workspaceEnabled}, collaborationEnabled=${pol.collaborationEnabled}, maxUsers=${pol.maxUsers}, maxDevices=${pol.maxDevices}, r2Attachments=${spec.r2Attachments}
 - Mode de licence : ${licenseDesc}
+${v31ArchLines.join('\n')}
+${androidCiLines.join('\n')}
 
 ## Modèle de données & règles métier
 - Entités : ${spec.entities || 'Définir des interfaces TypeScript strictes couvrant tous les modules ci-dessous.'}
@@ -515,9 +561,9 @@ ${mods.map((m) => `  - ${m}`).join('\n')}
 
 ## Contraintes sécurité & qualité
 ${spec.securityRules.map((s) => `- ${s}`).join('\n')}
-- Ne jamais stocker de code de licence brut, jeton admin ou mot de passe dans localStorage/Firestore.
-- Prévoir des tests unitaires métier (calculs, validations, garde-fous, règles V3, CSV) + vérification TypeScript stricte (\`tsc --noEmit\`) + build production.
-- Critères d’acceptation : ${spec.acceptanceCriteria || 'Parcours bout-en-bout fonctionnels, responsive mobile/desktop, zéro erreur console.'}
+- Ne jamais stocker de code de licence brut, jeton admin ou mot de passe en clair dans localStorage/Firestore.
+- Prévoir des tests unitaires métier (calculs, validations, garde-fous, règles V3, CSV, synchro D1, anti-suppression) + vérification TypeScript stricte (\`tsc --noEmit\`) + build production PWA.
+- Critères d’acceptation : ${spec.acceptanceCriteria || 'Parcours bout-en-bout fonctionnels, responsive mobile/desktop sans chevauchement de boutons, zéro erreur console.'}
 - Livrables attendus : ${spec.deliverables.join(', ')}
 ${spec.extraNotes ? `\n## Notes complémentaires\n${spec.extraNotes}\n` : ''}`;
   }
@@ -531,13 +577,16 @@ ${spec.extraNotes ? `\n## Notes complémentaires\n${spec.extraNotes}\n` : ''}`;
 - **Utilisateurs cibles :** ${spec.audience || 'Équipe opérationnelle et direction.'}
 - **Client / contexte :** ${clientLine}
 
-### 2. Plateformes, stockage & licences AppForge V3
+### 2. Plateformes, Assistant IA, Guide & Intégration AppForge V3.1
 - **Plateformes :** ${spec.platforms.join(', ')}
-- **Stockage & sync :** ${spec.storageMode}
+- **Stockage & anti-suppression :** ${spec.storageMode}
 - **Authentification :** ${spec.authMode}
-- **Product ID V3 :** \`${code}\`
+- **Assistant IA :** ${aiDesc}
+- **Guide utilisateur :** ${guideLine}
+- **Product ID V3.1 :** \`${code}\`
 - **Règles de licence :** ${licenseDesc}${spec.r2Attachments ? ' + pièces jointes chiffrées R2' : ''}.
-- Si le Worker Cloudflare V3 (\`${worker}\`) est branché : ne jamais coder en dur la durée d’essai (toujours lire \`startedAt\` / \`expiresAt\` serveur), exiger une référence de paiement confirmé pour toute licence client, et garder tout jeton admin uniquement en mémoire.
+${v31ArchLines.join('\n')}
+${androidCiLines.join('\n')}
 
 ### 3. Modules & fonctionnalités à livrer
 ${mods.map((m) => `- ${m}`).join('\n')}
@@ -557,11 +606,11 @@ ${spec.premiumFeatures.map((p) => `  - ${p}`).join('\n')}
 
 ### 5. Sécurité, tests & critères de réussite
 ${spec.securityRules.map((s) => `- ${s}`).join('\n')}
-- **Critères d’acceptation :** ${spec.acceptanceCriteria || 'Toutes les actions CRUD fonctionnent, recherche/filtres réactifs, impression propre, zéro erreur TypeScript ni console.'}
+- **Critères d’acceptation :** ${spec.acceptanceCriteria || 'Toutes les actions CRUD fonctionnent, recherche/filtres réactifs sans chevauchement mobile, impression propre, zéro erreur TypeScript ni console.'}
 - **Livrables attendus :** ${spec.deliverables.join(', ')}
 - **Échéance cible :** ${spec.targetDeadline || 'Non précisée'}
 ${spec.extraNotes ? `\n### 6. Notes complémentaires\n${spec.extraNotes}\n` : ''}
-Commence par poser une architecture modulaire propre, implémente chaque module réellement (pas de maquette vide ni de fausses métriques), puis vérifie les tests métier et le build final.`;
+Commence par poser une architecture modulaire propre, implémente chaque module réellement (pas de maquette vide ni de fausses métriques), puis vérifie les tests métier, \`tsc --noEmit\` et le build final PWA.`;
 }
 
 /** Suggest quote lines from a blueprint estimate so commercial workflow continues in 1 click */

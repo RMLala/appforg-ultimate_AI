@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -6,8 +7,10 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   FolderKanban,
   Loader2,
+  LogIn,
   Plus,
   Printer,
   ReceiptText,
@@ -86,6 +89,9 @@ function toggleItem(list: string[], value: string): string[] {
 export function BlueprintView({
   state,
   member,
+  aiUser,
+  aiAuthBusy = false,
+  onSignInAi,
   initialLeadId,
   initialClientId,
   onClearPreset,
@@ -101,6 +107,9 @@ export function BlueprintView({
 }: {
   state: WorkspaceState;
   member: MemberRecord;
+  aiUser?: User | null;
+  aiAuthBusy?: boolean;
+  onSignInAi?: () => Promise<void>;
   initialLeadId?: string;
   initialClientId?: string;
   onClearPreset?: () => void;
@@ -410,10 +419,10 @@ export function BlueprintView({
               Identifiez le besoin client, le design, la navigation, les règles AppForge V3 et générez le prompt final relié aux devis et projets.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <SearchBar value={search} onChange={setSearch} placeholder="Nom, code, client, secteur…" />
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <SearchBar value={search} onChange={setSearch} placeholder="Nom, code, client, secteur…" className="min-w-0 flex-1 sm:w-56" />
             {canWrite && (
-              <Button variant="primary" size="sm" onClick={() => startNew()}>
+              <Button variant="primary" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => startNew()}>
                 <Plus className="h-3.5 w-3.5" /> Nouvelle conception
               </Button>
             )}
@@ -421,29 +430,29 @@ export function BlueprintView({
         </div>
 
         {/* Advanced filter & sort bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-2">
-            <Select aria-label="Statut conception" className="w-auto" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:px-3.5 sm:py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+            <Select aria-label="Statut conception" className="w-full sm:w-auto h-8 py-1 px-2 text-xs" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
               <option value="tous">Tous statuts</option>
               <option value="brouillon">Brouillon</option>
               <option value="validé client">Validé client</option>
               <option value="devis créé">Devis créé</option>
               <option value="en projet">En projet</option>
             </Select>
-            <Select aria-label="Gamme offre" className="w-auto" value={offerFilter} onChange={(e) => setOfferFilter(e.target.value)}>
+            <Select aria-label="Gamme offre" className="w-full sm:w-auto h-8 py-1 px-2 text-xs" value={offerFilter} onChange={(e) => setOfferFilter(e.target.value)}>
               <option value="tous">Toutes offres</option>
-              <option value="Starter Local">Starter Local</option>
-              <option value="Business Pro">Business Pro</option>
-              <option value="Multi-Utilisateurs Cloud">Multi-Utilisateurs Cloud</option>
-              <option value="Sur-mesure Entreprise">Sur-mesure Entreprise</option>
+              <option value="Standard">Standard</option>
+              <option value="Pro">Pro</option>
+              <option value="Premium / Entreprise">Premium / Entreprise</option>
+              <option value="Sur mesure">Sur mesure</option>
             </Select>
-            <Select aria-label="Liaison devis/projet" className="w-auto" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value as typeof linkFilter)}>
+            <Select aria-label="Liaison devis/projet" className="w-full sm:w-auto h-8 py-1 px-2 text-xs" value={linkFilter} onChange={(e) => setLinkFilter(e.target.value as typeof linkFilter)}>
               <option value="tous">Tout avancement</option>
               <option value="sans_devis">Sans devis associé</option>
               <option value="avec_devis">Avec devis / annexe</option>
               <option value="en_projet">Déjà en projet Circuit B</option>
             </Select>
-            <Select aria-label="Tri conceptions" className="w-auto" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+            <Select aria-label="Tri conceptions" className="w-full sm:w-auto h-8 py-1 px-2 text-xs" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
               <option value="recent">Tri : Plus récents</option>
               <option value="price_desc">Tri : Budget décroissant</option>
               <option value="price_asc">Tri : Budget croissant</option>
@@ -454,6 +463,7 @@ export function BlueprintView({
               <Button
                 size="sm"
                 variant="ghost"
+                className="h-8 text-xs col-span-2 sm:col-span-1"
                 onClick={() => {
                   setSearch('');
                   setStatusFilter('tous');
@@ -632,6 +642,12 @@ export function BlueprintView({
                     Collez un message WhatsApp, un e-mail ou vos notes de rendez-vous : l’IA pré-remplit les 6 étapes, les règles V3, les questions de découverte et un argumentaire commercial.
                   </p>
                 </div>
+                {!aiUser && onSignInAi && (
+                  <Button size="sm" variant="secondary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
+                    <LogIn className="h-3.5 w-3.5 text-blue-600" />
+                    {aiAuthBusy ? 'Connexion…' : 'Connecter Google (IA)'}
+                  </Button>
+                )}
               </div>
               <div className="mt-2.5 flex flex-col gap-2 sm:flex-row">
                 <Textarea
@@ -644,12 +660,18 @@ export function BlueprintView({
                 <Button
                   variant="primary"
                   size="sm"
-                  disabled={aiAnalyzing || !canWrite}
-                  onClick={() => void handleAnalyzeBrief()}
+                  disabled={aiAnalyzing || !canWrite || (!aiUser && !onSignInAi)}
+                  onClick={() => {
+                    if (!aiUser && onSignInAi) {
+                      void onSignInAi();
+                      return;
+                    }
+                    void handleAnalyzeBrief();
+                  }}
                   className="shrink-0 self-end sm:self-stretch px-4"
                 >
                   {aiAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Wand2 className="h-4 w-4" />}
-                  {aiAnalyzing ? 'Analyse…' : 'Pré-remplir avec l’IA'}
+                  {aiAnalyzing ? 'Analyse…' : aiUser ? 'Pré-remplir avec l’IA' : 'Connecter Google pour l’IA'}
                 </Button>
               </div>
               {(aiQuestions.length > 0 || aiPitch) && (
@@ -894,6 +916,34 @@ export function BlueprintView({
                 Pièces jointes chiffrées R2
               </label>
             </div>
+
+            <div className="space-y-2.5 rounded-lg border border-blue-200 bg-blue-50/50 p-4 text-xs dark:border-blue-900/60 dark:bg-blue-950/20">
+              <div className="font-semibold text-blue-900 dark:text-blue-200">
+                Standard technique AppForge V3.1 &amp; Android Release
+              </div>
+              <label className="flex cursor-pointer items-start gap-2 text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={spec.includeV31MandatoryGate}
+                  onChange={(e) => updateSpec('includeV31MandatoryGate', e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>Intégration Licence &amp; Cloud Cloudflare AppForge V3.1</strong> (https://appforge-license-api.lalainaadclick.workers.dev · écran d’activation obligatoire au lancement sans mode hors ligne libre, essai 7 jours, clé de licence, comparaison Local vs Cloud anti-suppression, sauvegarde locale <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">Download/backup</code> via <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">@capacitor/filesystem</code>)
+                </span>
+              </label>
+              <label className="flex cursor-pointer items-start gap-2 text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={spec.includeAndroidCiStack}
+                  onChange={(e) => updateSpec('includeAndroidCiStack', e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>Configuration Vite / Capacitor 7 &amp; Workflow GitHub Actions Android Release signé API 29 → 36</strong> (<code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">import.meta.dirname</code>, <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">react-is</code>, Node 22 sans cache npm, Java 21 Temurin sans cache gradle, <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">android.suppressUnsupportedCompileSdk=36</code>, Capacitor v7, Pillow <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">--break-system-packages</code>, 4 secrets <code className="rounded bg-white/80 px-1 py-0.5 font-mono text-[11px] dark:bg-slate-900">apksigner</code>)
+                </span>
+              </label>
+            </div>
           </div>
         )}
 
@@ -1088,7 +1138,51 @@ export function BlueprintView({
               <Field label="Échéance cible">
                 <Input type="date" value={spec.targetDeadline} onChange={(e) => updateSpec('targetDeadline', e.target.value)} />
               </Field>
+              <Field label="Connexion Google IA & clé API client (dans l’app générée)">
+                <Select
+                  value={spec.aiClientKeyMode}
+                  onChange={(e) => updateSpec('aiClientKeyMode', e.target.value as BlueprintSpec['aiClientKeyMode'])}
+                >
+                  <option value="proxy_plus_client_key">Google réservé Assistant IA + option clé API client avec guide &amp; lien</option>
+                  <option value="proxy_only">Google réservé Assistant IA (proxy serveur uniquement)</option>
+                  <option value="none">Sans Assistant IA</option>
+                </Select>
+              </Field>
+              <div className="flex flex-col justify-end gap-2">
+                <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 p-2.5 text-xs dark:border-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={spec.includeUserGuide}
+                    onChange={(e) => updateSpec('includeUserGuide', e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span className="text-slate-700 dark:text-slate-300">
+                    Toujours inclure un <strong>Guide utilisateur actualisé</strong> intégré pour toutes les applications générées
+                  </span>
+                </label>
+              </div>
             </div>
+
+            {spec.aiClientKeyMode !== 'none' && (
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    Politique IA des applications conçues : Google strictement réservé à l’Assistant IA
+                  </span>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-blue-600 hover:underline dark:text-blue-400"
+                  >
+                    Guide &amp; lien clé Gemini (Google AI Studio) <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+                <p className="mt-1 leading-relaxed">
+                  L’accès principal de l’application reste protégé par la licence Cloudflare V3.1 (pas de blocage Firebase au démarrage). Dans le cahier des charges généré, Google Auth est activé uniquement pour l’Assistant IA, avec {spec.aiClientKeyMode === 'proxy_plus_client_key' ? 'documentation et option de clé API client transmise via proxy serveur sécurisé (/api/*).' : 'appels Gemini exécutés uniquement via proxy serveur (/api/*).'}
+                </p>
+              </div>
+            )}
 
             <div>
               <div className="mb-2 text-xs font-semibold text-slate-800 dark:text-slate-200">Exigences sécurité & conformité</div>

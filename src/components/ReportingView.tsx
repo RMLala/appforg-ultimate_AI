@@ -49,6 +49,42 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
   const [customEnd, setCustomEnd] = useState(isoDay().slice(0, 7));
 
   const kpis = useMemo(() => computeKpis(state), [state]);
+
+  const rangeBounds = useMemo(() => {
+    const now = new Date();
+    const today = isoDay(now);
+    if (periodFilter === 'all') return { startDay: '', endDay: '' };
+    if (periodFilter === 'ytd') return { startDay: `${now.getFullYear()}-01-01`, endDay: today };
+    if (periodFilter === 'custom') {
+      const s = customStart && customEnd && customStart <= customEnd ? `${customStart}-01` : '';
+      const e = customStart && customEnd && customStart <= customEnd ? `${customEnd}-31` : '';
+      return { startDay: s, endDay: e };
+    }
+    const monthsMap: Record<'1m' | '2m' | '3m' | '6m' | '12m' | '24m', number> = {
+      '1m': 1,
+      '2m': 2,
+      '3m': 3,
+      '6m': 6,
+      '12m': 12,
+      '24m': 24,
+    };
+    const count = monthsMap[periodFilter] ?? 12;
+    const startDate = new Date(now.getFullYear(), now.getMonth() - (count - 1), 1);
+    return {
+      startDay: `${startDate.getFullYear()}-${pad2(startDate.getMonth() + 1)}-01`,
+      endDay: today,
+    };
+  }, [periodFilter, customStart, customEnd]);
+
+  const inPeriod = (day?: string) => {
+    const d = (day || '').slice(0, 10);
+    if (!rangeBounds.startDay && !rangeBounds.endDay) return true;
+    if (!d) return false;
+    if (rangeBounds.startDay && d < rangeBounds.startDay) return false;
+    if (rangeBounds.endDay && d > rangeBounds.endDay) return false;
+    return true;
+  };
+
   const series = useMemo(() => {
     const now = new Date();
     let count = 12;
@@ -89,36 +125,44 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
 
     return monthlySeries(state, count);
   }, [state, periodFilter, customStart, customEnd]);
+
+  const periodInvoices = useMemo(() => state.invoices.filter((i) => inPeriod(i.issuedAt)), [state.invoices, rangeBounds]);
+  const periodPayments = useMemo(
+    () => state.payments.filter((p) => p.status === 'confirmé' && inPeriod(p.confirmedAt || p.createdDay)),
+    [state.payments, rangeBounds]
+  );
+  const periodCa = useMemo(() => round2(periodInvoices.reduce((s, i) => s + invoiceNet(state, i), 0)), [state, periodInvoices]);
+  const periodEncaisse = useMemo(() => round2(periodPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0)), [periodPayments]);
   const aging = useMemo(() => agingReceivables(state), [state]);
 
-  const collectionRate = kpis.ca > 0 ? Math.min(100, Math.round((kpis.encaisse / kpis.ca) * 100)) : 0;
+  const collectionRate = periodCa > 0 ? Math.min(100, Math.round((periodEncaisse / periodCa) * 100)) : 0;
 
   const pipelineValue = useMemo(
     () =>
       round2(
         state.leads
-          .filter((l) => !l.clientId && l.stage !== 'Perdu')
+          .filter((l) => !l.clientId && l.stage !== 'Perdu' && inPeriod(l.createdDay))
           .reduce((acc, l) => acc + (Number(l.estimatedValue) || 0), 0)
       ),
-    [state.leads]
+    [state.leads, rangeBounds]
   );
 
   const byPlan = useMemo(() => {
     const map = new Map<string, number>();
     for (const lic of state.licenses) {
       if (lic.status === 'révoquée') continue;
+      if (periodFilter !== 'all' && !inPeriod(lic.issuedAt)) continue;
       const label = LICENSE_PLAN_LABELS[lic.type] || lic.type;
       map.set(label, (map.get(label) || 0) + 1);
     }
     return [...map.entries()]
       .map(([name, value], idx) => ({ name, value, color: PLAN_COLORS[idx % PLAN_COLORS.length] }))
       .sort((a, b) => b.value - a.value);
-  }, [state.licenses]);
+  }, [state.licenses, periodFilter, rangeBounds]);
 
   const byPaymentMethod = useMemo(() => {
     const map = new Map<string, { method: string; total: number; count: number }>();
-    for (const p of state.payments) {
-      if (p.status !== 'confirmé') continue;
+    for (const p of periodPayments) {
       const key = p.method || 'Autre';
       const curRow = map.get(key) || { method: key, total: 0, count: 0 };
       curRow.total = round2(curRow.total + (Number(p.amount) || 0));
@@ -128,14 +172,14 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
     return [...map.values()]
       .sort((a, b) => b.total - a.total)
       .map((item, idx) => ({ ...item, color: METHOD_COLORS[idx % METHOD_COLORS.length] }));
-  }, [state.payments]);
+  }, [periodPayments]);
 
   const byClient = useMemo(() => {
     const map = new Map<string, { name: string; invoiced: number; paid: number; due: number; licenses: number }>();
     for (const c of state.clients) {
       map.set(c.id, { name: c.name, invoiced: 0, paid: 0, due: 0, licenses: 0 });
     }
-    for (const inv of state.invoices) {
+    for (const inv of periodInvoices) {
       const row = map.get(inv.clientId) || { name: 'Client supprimé', invoiced: 0, paid: 0, due: 0, licenses: 0 };
       row.invoiced = round2(row.invoiced + invoiceNet(state, inv));
       row.paid = round2(row.paid + invoicePaid(state, inv.id));
@@ -149,7 +193,7 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
     return [...map.values()]
       .filter((r) => r.invoiced > 0 || r.licenses > 0)
       .sort((a, b) => b.invoiced - a.invoiced);
-  }, [state]);
+  }, [state, periodInvoices]);
 
   const byProduct = useMemo(() => {
     const map = new Map<
@@ -167,6 +211,7 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
       });
     }
     for (const o of state.orders) {
+      if (!inPeriod(o.createdDay)) continue;
       for (const l of o.lines) {
         if (!l.productId) continue;
         const row = map.get(l.productId);
@@ -181,7 +226,7 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
       }
     }
     return [...map.values()].sort((a, b) => b.revenue - a.revenue || b.activeLicenses - a.activeLicenses);
-  }, [state]);
+  }, [state, rangeBounds]);
 
   const maxClientInvoiced = Math.max(1, ...byClient.map((c) => c.invoiced));
   const totalAging = Math.max(1, round2(aging.current + aging.d1_30 + aging.d31_60 + aging.d60p));
@@ -304,9 +349,11 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
         <div className="overflow-hidden rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/60 p-4 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-sky-950/30">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-xs font-medium text-blue-800 dark:text-blue-300">Chiffre d’affaires net</div>
+              <div className="text-xs font-medium text-blue-800 dark:text-blue-300">
+                {periodFilter === 'all' ? 'Chiffre d’affaires net' : 'CA net (période)'}
+              </div>
               <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {formatMoney(kpis.ca, cur)}
+                {formatMoney(periodCa, cur)}
               </div>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
@@ -315,16 +362,18 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
           </div>
           <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
             <span>Ventes du mois : {formatMoney(kpis.ventesMois, cur)}</span>
-            <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">{state.invoices.length} fact.</span>
+            <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">{periodInvoices.length} fact.</span>
           </div>
         </div>
 
         <div className="overflow-hidden rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/60 p-4 dark:border-emerald-900/60 dark:from-emerald-950/40 dark:via-slate-900 dark:to-teal-950/30">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">Encaissements confirmés</div>
+              <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                {periodFilter === 'all' ? 'Encaissements confirmés' : 'Encaissements (période)'}
+              </div>
               <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
-                {formatMoney(kpis.encaisse, cur)}
+                {formatMoney(periodEncaisse, cur)}
               </div>
             </div>
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">

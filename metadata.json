@@ -1,6 +1,6 @@
 {
   "name": "AppForge Studio Ultimate — Phase 1",
-  "description": "Gestion commerciale, CRM, catalogue, ventes, projets, licences et journal d'audit (HTML standalone).",
+  "description": "PWA de gestion des productions, ventes, CRM, devis/factures et licences AppForge V3 (Cloudflare D1) avec Assistant IA.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

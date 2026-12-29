@@ -1,0 +1,170 @@
+name: Android Release APK (API 29-36)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  android-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 (sans cache npm)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21 Temurin (sans cache gradle)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Installer dépendances projet & plugins Capacitor 7
+        run: |
+          npm install
+          npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7
+
+      - name: Vérifier tests, TypeScript et build web
+        run: |
+          npm test
+          npm run lint
+          npm run build
+
+      - name: Générer et synchroniser le projet Android Capacitor
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configurer SDK Android API 29 -> 36 et permissions
+        run: |
+          cat > android/variables.gradle << 'EOF'
+          ext {
+              minSdkVersion = 29
+              compileSdkVersion = 36
+              targetSdkVersion = 36
+              androidxActivityVersion = '1.9.2'
+              androidxAppCompatVersion = '1.7.0'
+              androidxCoordinatorLayoutVersion = '1.2.0'
+              androidxCoreVersion = '1.13.1'
+              androidxFragmentVersion = '1.8.4'
+              coreSplashScreenVersion = '1.0.1'
+              androidxWebkitVersion = '1.12.1'
+              junitVersion = '4.13.2'
+              androidxJunitVersion = '1.2.1'
+              androidxEspressoCoreVersion = '3.6.1'
+              cordovaAndroidVersion = '10.1.1'
+          }
+          EOF
+          grep -q "android.suppressUnsupportedCompileSdk=36" android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
+
+      - name: Générer icônes adaptatives plein cadre via Pillow
+        run: |
+          python3 -m pip install --break-system-packages pillow
+          python3 - << 'PY'
+          import os
+          from PIL import Image
+
+          src_path = "public/pwa-512x512.png"
+          if not os.path.exists(src_path):
+              raise FileNotFoundError("public/pwa-512x512.png introuvable")
+
+          base = Image.open(src_path).convert("RGBA")
+          densities = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          adaptive_fg = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          res_root = "android/app/src/main/res"
+          for folder, size in densities.items():
+              out_dir = os.path.join(res_root, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon = base.resize((size, size), Image.Resampling.LANCZOS)
+              icon.save(os.path.join(out_dir, "ic_launcher.png"))
+              icon.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+          for folder, size in adaptive_fg.items():
+              out_dir = os.path.join(res_root, folder)
+              os.makedirs(out_dir, exist_ok=True)
+              # Plein cadre plein format pour icône adaptative nette sans bordures grises
+              fg = base.resize((size, size), Image.Resampling.LANCZOS)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+          anydpi = os.path.join(res_root, "mipmap-anydpi-v26")
+          os.makedirs(anydpi, exist_ok=True)
+          xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          """
+          with open(os.path.join(anydpi, "ic_launcher.xml"), "w", encoding="utf-8") as f:
+              f.write(xml)
+          with open(os.path.join(anydpi, "ic_launcher_round.xml"), "w", encoding="utf-8") as f:
+              f.write(xml)
+
+          values_dir = os.path.join(res_root, "values")
+          os.makedirs(values_dir, exist_ok=True)
+          bg_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#0F172A</color>
+          </resources>
+          """
+          with open(os.path.join(values_dir, "ic_launcher_background.xml"), "w", encoding="utf-8") as f:
+              f.write(bg_xml)
+          PY
+
+      - name: Compiler l'APK Release non signé
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Signer et vérifier l'APK Release (apksigner)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "Les 4 secrets GitHub KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS et KEY_PASSWORD sont requis."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > release-keystore.jks
+          BUILD_TOOLS_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED_APK="android/app/build/outputs/apk/release/app-release-aligned.apk"
+          SIGNED_APK="android/app/build/outputs/apk/release/appforge-studio-v1.0.0-release-signed.apk"
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks release-keystore.jks \
+            --ks-pass "env:KEYSTORE_PASSWORD" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --key-pass "env:KEY_PASSWORD" \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
+          rm -f release-keystore.jks
+
+      - name: Publier l'APK Release signé
+        uses: actions/upload-artifact@v4
+        with:
+          name: appforge-studio-android-release-apk
+          path: android/app/build/outputs/apk/release/appforge-studio-v1.0.0-release-signed.apk
+          retention-days: 30

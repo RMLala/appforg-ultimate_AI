@@ -28,6 +28,8 @@ import {
   estimateBlueprintPrice,
   normalizeBlueprintPolicy,
 } from '../src/domain/blueprint';
+import { buildAntiSuppressionMergedBackup, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
+import { normalizeCfApp, normalizeCfLicense } from '../src/lib/cloudflare';
 import type { WorkspaceState } from '../src/types';
 
 function makeEmptyState(): WorkspaceState {
@@ -247,10 +249,20 @@ test('blueprint: chiffrage, complétude, politique V3 collaborative et prompts I
 
   const aiPrompt = buildBlueprintPrompt(spec, 'ai_build', { companyName: 'AppForge' });
   const clientSpec = buildBlueprintPrompt(spec, 'client_spec', { companyName: 'AppForge' });
+  assert.equal(spec.includeV31MandatoryGate, true);
+  assert.equal(spec.includeAndroidCiStack, true);
+  assert.equal(spec.includeUserGuide, true);
+  assert.equal(spec.aiClientKeyMode, 'proxy_plus_client_key');
   assert.ok(aiPrompt.includes('PharmaGest'));
   assert.ok(aiPrompt.includes('PHARMA-GEST'));
   assert.ok(aiPrompt.includes('Workspace V3'));
+  assert.ok(aiPrompt.includes('https://aistudio.google.com/apikey'));
+  assert.ok(aiPrompt.includes('appforge-license-api.lalainaadclick.workers.dev'));
+  assert.ok(aiPrompt.includes('Download/backup'));
+  assert.ok(aiPrompt.includes('suppressUnsupportedCompileSdk=36'));
+  assert.ok(aiPrompt.includes('Guide utilisateur'));
   assert.ok(clientSpec.includes('# Cahier des charges fonctionnel — PharmaGest'));
+  assert.ok(clientSpec.includes('Guide utilisateur'));
 });
 
 test('BLUEPRINT_SECTOR_PRESETS et sauvegarde blueprints sont cohérents', () => {
@@ -362,6 +374,104 @@ test('isValidPin4, règle bidirectionnelle owner_master et auditV3Compliance', (
 
 test('APP_VERSION est configuré en v1.0.0', () => {
   assert.equal(APP_VERSION, 'v1.0.0');
+});
+
+test('normalizeCfApp et normalizeCfLicense gèrent snake_case et licences externes D1', () => {
+  const app = normalizeCfApp({
+    product_id: 'ext-crm',
+    app_name: 'CRM Externe',
+    status: 'active',
+    cloud_enabled: 1,
+    workspace_enabled: 1,
+    collaboration_enabled: 1,
+    max_users: 8,
+    max_devices: 5,
+  });
+  assert.equal(app.productId, 'EXT-CRM');
+  assert.equal(app.name, 'CRM Externe');
+  assert.equal(app.policy?.cloudEnabled, true);
+  assert.equal(app.policy?.collaborationEnabled, true);
+  assert.equal(app.policy?.maxUsers, 8);
+
+  const lic = normalizeCfLicense({
+    license_id: 'lic-ext-99',
+    product_id: 'ext-crm',
+    code_prefix: 'EXT-9A2F',
+    customer_name: 'Client Externe SARL',
+    customer_email: 'client@ext.mg',
+    customer_phone: '+261340011223',
+    license_type: 'annual',
+    license_mode: 'collaborative',
+    max_devices: '4',
+    activations_count: 2,
+    payment_reference: 'MV-2026-99',
+    cloud_enabled: true,
+    cloud_max_bytes: 52428800,
+    cloud_requests_day: 5000,
+    revoke_reason: '',
+    notes: 'Créée depuis une autre app',
+    devices: [
+      { device_id: 'dev-1', device_name: 'Pixel 8', platform: 'android', activated_at: '2026-12-01' },
+    ],
+  });
+  assert.equal(lic.id, 'lic-ext-99');
+  assert.equal(lic.productId, 'EXT-CRM');
+  assert.equal(lic.codePrefix, 'EXT-9A2F');
+  assert.equal(lic.customerName, 'Client Externe SARL');
+  assert.equal(lic.customerPhone, '+261340011223');
+  assert.equal(lic.licenseMode, 'collaborative');
+  assert.equal(lic.maxDevices, 4);
+  assert.equal(lic.activations, 2);
+  assert.equal(lic.cloudEnabled, true);
+  assert.equal(lic.cloudMaxBytes, 52428800);
+  assert.equal(lic.devices?.length, 1);
+  assert.equal(lic.devices?.[0].deviceName, 'Pixel 8');
+});
+
+test('compareLocalVsRemoteSnapshot et buildAntiSuppressionMergedBackup préservent toutes les données', () => {
+  const local = makeEmptyState();
+  local.clients.push({
+    id: 'c-local',
+    number: 'CLI-1',
+    type: 'entreprise',
+    name: 'Client Local',
+    contact: '',
+    email: '',
+    phone: '',
+    nif: '',
+    stat: '',
+    address: '',
+    createdDay: '2026-12-01',
+  });
+  local.counters = { 'CLI-2026': 3 };
+
+  const remote = {
+    exportedAt: '2026-12-10T10:00:00Z',
+    counters: { 'CLI-2026': 1, 'LIC-2026': 7 },
+    clients: [
+      { id: 'c-local', number: 'CLI-1', name: 'Client Local Ancien' },
+      { id: 'c-remote-only', number: 'CLI-2', name: 'Client Cloud Manquant' },
+    ],
+    licenses: [{ id: 'lic-remote-only', number: 'LIC-1', productId: 'p1', clientId: 'c-remote-only' }],
+  };
+
+  const diff = compareLocalVsRemoteSnapshot(local, remote, 'Cloudflare Worker');
+  assert.equal(diff.totalLocal, 1);
+  assert.equal(diff.totalRemote, 3);
+  assert.equal(diff.missingLocallyCount, 2);
+  assert.equal(diff.deletionRisk, true);
+
+  const mergedJson = buildAntiSuppressionMergedBackup(local, remote);
+  const parsed = JSON.parse(mergedJson) as Record<string, unknown>;
+  const mergedClients = parsed.clients as Array<{ id: string; name: string }>;
+  const mergedLicenses = parsed.licenses as Array<{ id: string }>;
+  const mergedCounters = parsed.counters as Record<string, number>;
+
+  assert.equal(mergedClients.length, 2);
+  assert.equal(mergedClients.find((c) => c.id === 'c-local')?.name, 'Client Local');
+  assert.equal(mergedLicenses.length, 1);
+  assert.equal(mergedCounters['CLI-2026'], 3);
+  assert.equal(mergedCounters['LIC-2026'], 7);
 });
 
 console.log(`\n${passed} tests V3 réussis.`);

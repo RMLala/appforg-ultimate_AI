@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Download, ExternalLink, Flame, FolderOpen, HardDrive, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import { Download, ExternalLink, Flame, FolderOpen, HardDrive, LogIn, LogOut, Plus, RefreshCw, RotateCcw, Trash2, Upload, UserCheck } from 'lucide-react';
 import {
   can,
   CANONICAL_PRODUCT_ID,
@@ -14,18 +15,28 @@ import {
   type ValidatedBackup,
 } from '../domain/domain';
 import {
+  buildAntiSuppressionMergedBackup,
+  buildWorkspaceBackupJson,
   clearSavedBackupDirHandle,
+  compareLocalVsRemoteSnapshot,
   deleteLocalBrowserBackup,
   exportBackupToLocalAndDownloads,
   getAutoBackupEnabled,
   getSavedBackupDirHandle,
+  getSavedCloudReferenceSnapshot,
+  isCapacitorNative,
   listLocalBrowserBackups,
   pickDownloadBackupDirectory,
+  pullLatestCloudBackupFromWorker,
+  pushCloudBackupToWorker,
+  saveCloudReferenceSnapshot,
   saveLocalBrowserBackup,
   setAutoBackupEnabled,
   supportsDirectoryPicker,
   type LocalBackupSnapshot,
+  type LocalVsCloudComparison,
 } from '../lib/backup';
+import { formatRemainingTime, type V31ActivationState } from '../lib/activation';
 import {
   FIREBASE_CONSOLE_URL,
   FIREBASE_DATABASE_ID,
@@ -51,26 +62,44 @@ type AdminTab = 'entreprise' | 'apparence' | 'equipe' | 'permissions' | 'paiemen
 export function AdminView({
   state,
   member,
+  aiUser,
+  aiAuthBusy = false,
+  onSignInAi,
+  onSignOutAi,
+  activation,
+  onRevalidateActivation,
+  onChangeLicenseKey,
   appearance,
   onChangeAppearance,
   onSaveConfig,
   onAddInvite,
   onRemoveInvite,
   onUpdateMember,
+  onSwitchMember,
   onImportBackup,
   onSeedDemo,
+  onResetWorkspace,
   notify,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
+  aiUser: User | null;
+  aiAuthBusy?: boolean;
+  onSignInAi?: () => Promise<void>;
+  onSignOutAi?: () => Promise<void>;
+  activation?: V31ActivationState | null;
+  onRevalidateActivation?: () => Promise<void>;
+  onChangeLicenseKey?: () => void;
   appearance: UserAppearancePref;
   onChangeAppearance: (next: UserAppearancePref) => void;
   onSaveConfig: (next: CompanyConfig) => Promise<boolean>;
   onAddInvite: (d: { email: string; name: string; role: Role }) => Promise<boolean>;
   onRemoveInvite: (email: string) => Promise<void>;
   onUpdateMember: (target: MemberRecord, patch: { role: Role; active: boolean; name: string }) => Promise<boolean>;
+  onSwitchMember?: (memberUid: string) => void;
   onImportBackup: (backup: ValidatedBackup) => Promise<boolean>;
   onSeedDemo: () => Promise<void>;
+  onResetWorkspace?: () => Promise<void>;
   notify: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }) {
   const canWrite = can(member.role, 'admin', 'w');
@@ -93,10 +122,14 @@ export function AdminView({
   const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null);
   const [confirmImport, setConfirmImport] = useState(false);
   const [confirmDemo, setConfirmDemo] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [localBackups, setLocalBackups] = useState<LocalBackupSnapshot[]>(() => listLocalBrowserBackups());
   const [autoBackup, setAutoBackup] = useState<boolean>(() => getAutoBackupEnabled());
   const [backupDirName, setBackupDirName] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [comparison, setComparison] = useState<LocalVsCloudComparison | null>(null);
+  const [compareRawJson, setCompareRawJson] = useState<string>('');
 
   useEffect(() => {
     void getSavedBackupDirHandle().then((h) => {
@@ -109,7 +142,9 @@ export function AdminView({
     try {
       const res = await exportBackupToLocalAndDownloads(state);
       setLocalBackups(listLocalBrowserBackups());
-      if (res.delivery === 'directory') {
+      if (res.delivery === 'capacitor') {
+        notify(`Sauvegarde écrite sur l’appareil dans « ${res.folderName}/${res.snapshot.filename} ».`, 'ok');
+      } else if (res.delivery === 'directory') {
         notify(`Sauvegarde enregistrée localement et dans le dossier « ${res.folderName} » (${res.snapshot.filename}).`, 'ok');
       } else {
         notify(`Sauvegarde locale enregistrée + fichier « Backup-${res.snapshot.filename} » téléchargé.`, 'ok');
@@ -118,6 +153,89 @@ export function AdminView({
       notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde locale.', 'err');
     } finally {
       setExportBusy(false);
+    }
+  };
+
+  const runCompareAgainstJson = (rawText: string, sourceLabel: string) => {
+    const parsed = JSON.parse(rawText) as Record<string, unknown>;
+    const diff = compareLocalVsRemoteSnapshot(state, parsed, sourceLabel);
+    setCompareRawJson(rawText);
+    setComparison(diff);
+    return diff;
+  };
+
+  const handlePushCloudSnapshot = async () => {
+    const token = activation?.cloudToken || activation?.proofToken || '';
+    setCloudBusy(true);
+    try {
+      const res = await pushCloudBackupToWorker(state.config.workerUrl, token, state);
+      const { json } = buildWorkspaceBackupJson(state);
+      runCompareAgainstJson(json, 'Cloud Cloudflare V3.1 (à jour)');
+      notify(`Instantané envoyé au Cloud Cloudflare V3.1 (${formatBytes(res.bytes)}).`, 'ok');
+    } catch (err) {
+      const { json } = buildWorkspaceBackupJson(state);
+      saveCloudReferenceSnapshot(json);
+      runCompareAgainstJson(json, 'Référence locale anti-suppression');
+      notify(
+        err instanceof Error
+          ? `${err.message} (Référence locale de comparaison mise à jour).`
+          : 'Référence locale enregistrée.',
+        'info'
+      );
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCompareCloudVsLocal = async () => {
+    const token = activation?.cloudToken || activation?.proofToken || '';
+    setCloudBusy(true);
+    try {
+      if (token) {
+        const pulled = await pullLatestCloudBackupFromWorker(state.config.workerUrl, token);
+        const diff = runCompareAgainstJson(pulled.json, `Cloud Worker V3.1 (${pulled.filename || 'dernier instantané'})`);
+        notify(
+          diff.missingLocallyCount > 0
+            ? `${diff.missingLocallyCount} élément(s) Cloud absents en local détectés (protection anti-suppression).`
+            : 'Comparaison Cloud vs Local effectuée.',
+          diff.missingLocallyCount > 0 ? 'info' : 'ok'
+        );
+        return;
+      }
+    } catch {
+      // Fallback below to saved cloud reference or latest local snapshot
+    } finally {
+      setCloudBusy(false);
+    }
+
+    const ref = getSavedCloudReferenceSnapshot();
+    const fallbackJson = ref?.rawJson || localBackups[0]?.json;
+    if (!fallbackJson) {
+      notify('Aucun instantané Cloud ou référence locale disponible. Cliquez d’abord sur « Sauvegarder vers Cloud V3.1 » ou comparez un fichier JSON.', 'info');
+      return;
+    }
+    const diff = runCompareAgainstJson(
+      fallbackJson,
+      ref ? 'Dernière référence Cloud connue' : `Instantané local (${localBackups[0].filename})`
+    );
+    notify(
+      diff.missingLocallyCount > 0
+        ? `Attention : ${diff.missingLocallyCount} élément(s) présents dans la référence sont absents en local.`
+        : 'Aucune suppression locale détectée par rapport à la référence.',
+      diff.missingLocallyCount > 0 ? 'info' : 'ok'
+    );
+  };
+
+  const handleAntiSuppressionMerge = async () => {
+    if (!compareRawJson) return;
+    const parsed = JSON.parse(compareRawJson) as Record<string, unknown>;
+    const mergedJson = buildAntiSuppressionMergedBackup(state, parsed);
+    const validated = validateBackupPayload(mergedJson);
+    const ok = await onImportBackup(validated);
+    if (ok) {
+      setComparison(null);
+      setCompareRawJson('');
+      notify('Fusion anti-suppression appliquée : les éléments manquants ont été restaurés sans supprimer vos ajouts locaux.', 'ok');
     }
   };
 
@@ -202,82 +320,132 @@ export function AdminView({
       />
 
       {tab === 'entreprise' && (
-        <SectionCard title="Paramètres de l’entreprise" subtitle="Identité affichée sur les devis, factures, reçus et certificats de licence.">
-          <form
-            className="space-y-4"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setSavingCfg(true);
-              await onSaveConfig({
-                ...cfg,
-                paymentModes: state.config.paymentModes,
-                disabledPaymentModes: state.config.disabledPaymentModes,
-              });
-              setSavingCfg(false);
-            }}
-          >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Field label="Nom de l’entreprise">
-                <Input value={cfg.name} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} required />
-              </Field>
-              <Field label="NIF">
-                <Input value={cfg.nif} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, nif: e.target.value })} />
-              </Field>
-              <Field label="STAT">
-                <Input value={cfg.stat} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, stat: e.target.value })} />
-              </Field>
-              <Field label="Téléphone">
-                <Input value={cfg.phone} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} />
-              </Field>
-              <Field label="E-mail">
-                <Input type="email" value={cfg.email} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, email: e.target.value })} />
-              </Field>
-              <Field label="Devise">
-                <Input value={cfg.currency} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, currency: e.target.value })} />
-              </Field>
-              <Field label="TVA par défaut (%)">
-                <Input type="number" step="0.1" min="0" max="100" value={cfg.taxRate} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} />
-              </Field>
-              <Field label="Acompte par défaut (%)">
-                <Input type="number" step="1" min="0" max="100" value={cfg.defaultDepositPct} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, defaultDepositPct: Number(e.target.value) })} />
-              </Field>
-              <Field label="Validité devis (jours)">
-                <Input type="number" step="1" min="1" max="365" value={cfg.quoteValidityDays} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, quoteValidityDays: Number(e.target.value) })} />
-              </Field>
-              <Field label="Préfixe licence locale">
-                <Input value={cfg.licensePrefix} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, licensePrefix: e.target.value.toUpperCase() })} />
-              </Field>
-              <Field label="URL Worker Cloudflare V3" className="sm:col-span-2">
-                <Input value={cfg.workerUrl} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, workerUrl: e.target.value })} placeholder="https://appforge-license-api...workers.dev" />
-              </Field>
-            </div>
-            <Field label="Adresse">
-              <Input value={cfg.address} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} />
-            </Field>
-            <Field label="Conditions de paiement par défaut">
-              <Textarea rows={2} value={cfg.defaultPaymentTerms} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, defaultPaymentTerms: e.target.value })} />
-            </Field>
-            {canWrite && (
-              <div className="flex justify-end">
-                <Button type="submit" variant="primary" disabled={savingCfg}>Enregistrer les paramètres</Button>
+        <div className="space-y-4">
+          {activation && (
+            <SectionCard
+              title="Licence & Activation AppForge V3.1 de ce poste"
+              subtitle={`Product ID : ${activation.productId} · ID installation : ${activation.installationId}`}
+              action={
+                <div className="flex flex-wrap gap-2">
+                  {onRevalidateActivation && (
+                    <Button size="sm" variant="secondary" onClick={() => void onRevalidateActivation()}>
+                      <RefreshCw className="h-3.5 w-3.5" /> Revalider V3.1
+                    </Button>
+                  )}
+                  {onChangeLicenseKey && (
+                    <Button size="sm" variant="secondary" onClick={onChangeLicenseKey}>
+                      Changer de clé
+                    </Button>
+                  )}
+                </div>
+              }
+            >
+              <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <span className="text-slate-500">Type / Formule :</span>{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">{activation.plan}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Mode V3.1 :</span>{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {activation.ownerMaster ? 'OWNER MASTER' : activation.licenseMode}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Validité :</span>{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">{formatRemainingTime(activation.expiresAt)}</strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">Cloud V3.1 :</span>{' '}
+                  <strong className="text-slate-900 dark:text-slate-100">
+                    {activation.cloudEnabled ? `${formatBytes(activation.cloudMaxBytes)} · ${activation.cloudRequestsDay}/j` : 'Inactif'}
+                  </strong>
+                </div>
               </div>
-            )}
-          </form>
-        </SectionCard>
+              {activation.offlineGrace && (
+                <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+                  {activation.serverMessage || 'Mode hors ligne temporaire — reconnexion Worker requise.'}
+                </p>
+              )}
+            </SectionCard>
+          )}
+          <SectionCard title="Paramètres de l’entreprise" subtitle="Identité affichée sur les devis, factures, reçus et certificats de licence.">
+            <form
+              className="space-y-4"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setSavingCfg(true);
+                await onSaveConfig({
+                  ...cfg,
+                  paymentModes: state.config.paymentModes,
+                  disabledPaymentModes: state.config.disabledPaymentModes,
+                });
+                setSavingCfg(false);
+              }}
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <Field label="Nom de l’entreprise">
+                  <Input value={cfg.name} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, name: e.target.value })} required />
+                </Field>
+                <Field label="NIF">
+                  <Input value={cfg.nif} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, nif: e.target.value })} />
+                </Field>
+                <Field label="STAT">
+                  <Input value={cfg.stat} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, stat: e.target.value })} />
+                </Field>
+                <Field label="Téléphone">
+                  <Input value={cfg.phone} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, phone: e.target.value })} />
+                </Field>
+                <Field label="E-mail">
+                  <Input type="email" value={cfg.email} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, email: e.target.value })} />
+                </Field>
+                <Field label="Devise">
+                  <Input value={cfg.currency} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, currency: e.target.value })} />
+                </Field>
+                <Field label="TVA par défaut (%)">
+                  <Input type="number" step="0.1" min="0" max="100" value={cfg.taxRate} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, taxRate: Number(e.target.value) })} />
+                </Field>
+                <Field label="Acompte par défaut (%)">
+                  <Input type="number" step="1" min="0" max="100" value={cfg.defaultDepositPct} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, defaultDepositPct: Number(e.target.value) })} />
+                </Field>
+                <Field label="Validité devis (jours)">
+                  <Input type="number" step="1" min="1" max="365" value={cfg.quoteValidityDays} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, quoteValidityDays: Number(e.target.value) })} />
+                </Field>
+                <Field label="Préfixe licence locale">
+                  <Input value={cfg.licensePrefix} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, licensePrefix: e.target.value.toUpperCase() })} />
+                </Field>
+                <Field label="URL Worker Cloudflare V3" className="sm:col-span-2">
+                  <Input value={cfg.workerUrl} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, workerUrl: e.target.value })} placeholder="https://appforge-license-api...workers.dev" />
+                </Field>
+              </div>
+              <Field label="Adresse">
+                <Input value={cfg.address} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, address: e.target.value })} />
+              </Field>
+              <Field label="Conditions de paiement par défaut">
+                <Textarea rows={2} value={cfg.defaultPaymentTerms} disabled={!canWrite} onChange={(e) => setCfg({ ...cfg, defaultPaymentTerms: e.target.value })} />
+              </Field>
+              {canWrite && (
+                <div className="flex justify-end">
+                  <Button type="submit" variant="primary" disabled={savingCfg}>Enregistrer les paramètres</Button>
+                </div>
+              )}
+            </form>
+          </SectionCard>
+        </div>
       )}
 
       {tab === 'apparence' && (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           <SectionCard
             title="Personnalisation thème & police"
-            subtitle="Vos préférences d’affichage sont appliquées immédiatement et synchronisées dans votre profil Firebase."
+            subtitle="Vos préférences d’affichage sont appliquées immédiatement et conservées localement dans votre navigateur."
           >
             <AppearanceControls pref={appearance} onChange={onChangeAppearance} />
           </SectionCard>
 
           <SectionCard
-            title="Intégration Firebase (Firestore & Auth)"
-            subtitle="Base de données temps réel sécurisée pour votre suite commerciale, vos préférences et votre historique IA."
+            title="Firebase — Assistant IA uniquement"
+            subtitle="L’application métier fonctionne 100 % en local sans compte Google. Firebase Auth sert uniquement à sécuriser l’Assistant IA."
             action={
               <Button
                 size="sm"
@@ -287,7 +455,7 @@ export function AdminView({
                   setFbTesting(true);
                   try {
                     await testConnection();
-                    notify('Connexion Firebase Firestore vérifiée.', 'ok');
+                    notify('Passerelle Firebase pour l’Assistant IA joignable.', 'ok');
                   } catch {
                     notify('Erreur lors de la vérification Firebase.', 'err');
                   } finally {
@@ -303,32 +471,45 @@ export function AdminView({
               <div className="grid grid-cols-1 gap-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                    <Flame className="h-4 w-4 text-amber-600" /> Projet Firebase actif
+                    <Flame className="h-4 w-4 text-amber-600" /> Session Google Assistant IA
                   </span>
-                  <StatusLabel label="Actif" />
+                  <StatusLabel label={aiUser ? 'Actif' : 'Non connecté'} />
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 pt-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
                   <div>Projet : <span className="font-semibold">{FIREBASE_PROJECT_ID}</span></div>
-                  <div className="truncate">Base : <span className="font-semibold">{FIREBASE_DATABASE_ID}</span></div>
-                  <div>Compte connecté : <span className="font-semibold">{member.email}</span> ({member.role})</div>
+                  <div className="truncate">Base historique IA : <span className="font-semibold">{FIREBASE_DATABASE_ID}</span></div>
+                  <div>Compte Google IA : <span className="font-semibold">{aiUser?.email || 'Aucun (mode local)'}</span></div>
                 </div>
               </div>
 
               <div className="space-y-1.5 text-slate-600 dark:text-slate-300">
-                <div className="font-semibold text-slate-800 dark:text-slate-200">Collections synchronisées dans Firebase :</div>
+                <div className="font-semibold text-slate-800 dark:text-slate-200">Données métier stockées localement sur cet appareil :</div>
                 <p>
-                  Clients ({state.clients.length}) · Prospects ({state.leads.length}) · Conceptions ({state.blueprints.length}) · Produits ({state.products.length}) · Devis & Factures ({state.quotes.length + state.invoices.length}) · Projets ({state.projects.length}) · Licences miroirs ({state.licenses.length}) · Historique IA & Préférences utilisateur.
+                  Clients ({state.clients.length}) · Prospects ({state.leads.length}) · Conceptions ({state.blueprints.length}) · Produits ({state.products.length}) · Devis & Factures ({state.quotes.length + state.invoices.length}) · Projets ({state.projects.length}) · Licences miroirs ({state.licenses.length}).
                 </p>
               </div>
 
-              <div className="pt-1">
+              <div className="flex flex-wrap gap-2 pt-1">
+                {aiUser ? (
+                  onSignOutAi && (
+                    <Button size="sm" variant="secondary" onClick={() => void onSignOutAi()}>
+                      <LogOut className="h-3.5 w-3.5" /> Déconnecter le compte IA
+                    </Button>
+                  )
+                ) : (
+                  onSignInAi && (
+                    <Button size="sm" variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
+                      <LogIn className="h-3.5 w-3.5" /> {aiAuthBusy ? 'Connexion…' : 'Connecter Google (Assistant IA)'}
+                    </Button>
+                  )
+                )}
                 <a
                   href={FIREBASE_CONSOLE_URL}
                   target="_blank"
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  <ExternalLink className="h-3.5 w-3.5" /> Ouvrir la Console Firebase
+                  <ExternalLink className="h-3.5 w-3.5" /> Console Firebase
                 </a>
               </div>
             </div>
@@ -338,22 +519,24 @@ export function AdminView({
 
       {tab === 'equipe' && (
         <div className="space-y-4">
-          <SectionCard title="Membres actifs" subtitle="Chaque membre se connecte avec son compte Google vérifié.">
+          <SectionCard title="Profils opérateurs locaux" subtitle="Basculez d’un profil à l’autre localement sans connexion Google ni mot de passe externe.">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
                   <tr>
                     <th className="py-2 pr-3 font-medium">Nom</th>
-                    <th className="py-2 px-3 font-medium">E-mail</th>
+                    <th className="py-2 px-3 font-medium">Identifiant</th>
                     <th className="py-2 px-3 font-medium">Profil</th>
                     <th className="py-2 px-3 font-medium">Statut</th>
-                    {canWrite && <th className="py-2 pl-3 text-right font-medium">Action</th>}
+                    {canWrite && <th className="py-2 pl-3 text-right font-medium">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                   {state.members.map((m) => (
                     <tr key={m.uid}>
-                      <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100">{m.name}</td>
+                      <td className="py-2.5 pr-3 font-medium text-slate-900 dark:text-slate-100">
+                        {m.name} {m.uid === member.uid && <span className="ml-1 text-[11px] font-semibold text-blue-600">(Actif)</span>}
+                      </td>
                       <td className="py-2.5 px-3 font-mono text-xs text-slate-600 dark:text-slate-400">{m.email}</td>
                       <td className="py-2.5 px-3">
                         {canWrite && m.uid !== member.uid ? (
@@ -375,15 +558,22 @@ export function AdminView({
                       </td>
                       {canWrite && (
                         <td className="py-2.5 pl-3 text-right">
-                          {m.uid !== member.uid && (
-                            <Button
-                              size="sm"
-                              variant={m.active ? 'danger' : 'secondary'}
-                              onClick={() => void onUpdateMember(m, { name: m.name, role: m.role, active: !m.active })}
-                            >
-                              {m.active ? 'Désactiver' : 'Réactiver'}
-                            </Button>
-                          )}
+                          <div className="inline-flex items-center gap-1.5">
+                            {onSwitchMember && m.active && m.uid !== member.uid && (
+                              <Button size="sm" variant="secondary" onClick={() => onSwitchMember(m.uid)}>
+                                <UserCheck className="h-3.5 w-3.5" /> Activer
+                              </Button>
+                            )}
+                            {m.uid !== member.uid && (
+                              <Button
+                                size="sm"
+                                variant={m.active ? 'danger' : 'secondary'}
+                                onClick={() => void onUpdateMember(m, { name: m.name, role: m.role, active: !m.active })}
+                              >
+                                {m.active ? 'Désactiver' : 'Réactiver'}
+                              </Button>
+                            )}
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -575,9 +765,11 @@ export function AdminView({
             </div>
 
             <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">
-              {backupDirName
-                ? `Dossier cible mémorisé : « ${backupDirName} ». Les sauvegardes y seront enregistrées directement si votre navigateur maintient l’autorisation, sinon téléchargées dans Téléchargements.`
-                : 'Sans sélection directe de dossier (ou dans un aperçu intégré), le navigateur télécharge automatiquement le fichier préfixé Backup- dans votre dossier Téléchargements pour le classer dans Download/Backup.'}
+              {isCapacitorNative()
+                ? 'Sur Android (Capacitor), les sauvegardes JSON sont écrites directement dans Download/backup via @capacitor/filesystem.'
+                : backupDirName
+                  ? `Dossier cible mémorisé : « ${backupDirName} ». Les sauvegardes y seront enregistrées directement si votre navigateur maintient l’autorisation, sinon téléchargées dans Téléchargements.`
+                  : 'Sans sélection directe de dossier (ou dans un aperçu intégré), le navigateur télécharge automatiquement le fichier préfixé Backup- dans votre dossier Téléchargements pour le classer dans Download/Backup.'}
             </p>
 
             <div className="mt-4">
@@ -610,6 +802,16 @@ export function AdminView({
                           }}
                         >
                           <Download className="h-3.5 w-3.5" /> Télécharger
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            runCompareAgainstJson(snap.json, `Instantané local (${snap.filename})`);
+                            notify('Comparaison anti-suppression générée ci-dessous.', 'info');
+                          }}
+                        >
+                          Comparer
                         </Button>
                         {canWrite && (
                           <Button
@@ -647,6 +849,89 @@ export function AdminView({
           </SectionCard>
 
           <SectionCard
+            title="Comparaison Local vs Cloud V3.1 — Protection anti-suppression"
+            subtitle="Compare l’état local actuel avec votre sauvegarde Cloud / référence et fusionne sans jamais perdre de dossiers locaux."
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm" disabled={cloudBusy} onClick={() => void handleCompareCloudVsLocal()}>
+                <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} /> Comparer Local vs Cloud
+              </Button>
+              <Button variant="secondary" size="sm" disabled={cloudBusy} onClick={() => void handlePushCloudSnapshot()}>
+                <Upload className="h-3.5 w-3.5" /> Sauvegarder vers Cloud V3.1
+              </Button>
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800">
+                <Upload className="h-3.5 w-3.5" /> Comparer un fichier JSON…
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      const txt = await file.text();
+                      validateBackupPayload(txt);
+                      runCompareAgainstJson(txt, `Fichier : ${file.name}`);
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Fichier invalide.', 'err');
+                    }
+                  }}
+                />
+              </label>
+            </div>
+
+            {comparison && (
+              <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">{comparison.remoteSource}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Local : {comparison.totalLocal} enr. · Cloud/Réf : {comparison.totalRemote} enr. ·{' '}
+                      Manquants localement : <strong className="text-amber-700 dark:text-amber-400">{comparison.missingLocallyCount}</strong> ·{' '}
+                      Ajouts locaux : <strong className="text-blue-700 dark:text-blue-400">{comparison.onlyLocalCount}</strong>
+                    </div>
+                  </div>
+                  {canWrite && comparison.missingLocallyCount > 0 && (
+                    <Button size="sm" variant="primary" onClick={() => void handleAntiSuppressionMerge()}>
+                      Fusion anti-suppression (+{comparison.missingLocallyCount} restaurés)
+                    </Button>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-700">
+                      <tr>
+                        <th className="py-1.5 pr-2 font-medium">Module</th>
+                        <th className="py-1.5 px-2 text-right font-medium">Local</th>
+                        <th className="py-1.5 px-2 text-right font-medium">Cloud/Réf</th>
+                        <th className="py-1.5 px-2 text-right font-medium">+ Local</th>
+                        <th className="py-1.5 pl-2 text-right font-medium">Manquant local</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                      {comparison.entities.map((row) => (
+                        <tr key={row.key}>
+                          <td className="py-1.5 pr-2 font-medium text-slate-800 dark:text-slate-200">{row.label}</td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.localCount}</td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums">{row.remoteCount}</td>
+                          <td className="py-1.5 px-2 text-right font-mono tabular-nums text-blue-700 dark:text-blue-400">
+                            {row.onlyInLocalCount > 0 ? `+${row.onlyInLocalCount}` : '0'}
+                          </td>
+                          <td className={`py-1.5 pl-2 text-right font-mono tabular-nums ${row.onlyInRemoteCount > 0 ? 'font-bold text-amber-700 dark:text-amber-400' : 'text-slate-400'}`}>
+                            {row.onlyInRemoteCount > 0 ? `⚠ ${row.onlyInRemoteCount}` : '0'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard
             title="Importation & migration JSON"
             subtitle="Compatible avec les sauvegardes Phase 1 (asu_v1, schéma 1) et le format actuel (schéma 2)."
           >
@@ -662,14 +947,11 @@ export function AdminView({
                   Charger données [Démo]
                 </Button>
               )}
-              <a
-                href={FIREBASE_CONSOLE_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-              >
-                <ExternalLink className="h-4 w-4" /> Console Firebase
-              </a>
+              {canWrite && onResetWorkspace && (
+                <Button variant="danger" onClick={() => setConfirmReset(true)}>
+                  Réinitialiser l’espace local
+                </Button>
+              )}
             </div>
 
             {pendingBackup && (
@@ -789,6 +1071,21 @@ export function AdminView({
           await onSeedDemo();
         }}
       />
+
+      {onResetWorkspace && (
+        <ConfirmModal
+          open={confirmReset}
+          title="Réinitialiser l’espace local ?"
+          message="Toutes les données locales de gestion (clients, devis, factures, produits, projets, dossiers licences) seront remises à zéro. Vos licences hébergées sur Cloudflare D1 restent intactes."
+          confirmLabel="Tout effacer localement"
+          danger
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={async () => {
+            setConfirmReset(false);
+            await onResetWorkspace();
+          }}
+        />
+      )}
     </div>
   );
 }

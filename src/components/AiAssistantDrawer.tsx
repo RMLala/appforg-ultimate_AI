@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   Check,
   Copy,
   History,
   Loader2,
+  LogIn,
+  LogOut,
   MessageSquarePlus,
   Send,
   Sparkles,
@@ -48,6 +51,10 @@ function formatTranscriptMarkdown(messages: AiChatMessage[], title?: string): st
 export function AiAssistantDrawer({
   open,
   memberUid,
+  aiUser,
+  aiAuthBusy = false,
+  onSignInAi,
+  onSignOutAi,
   state,
   initialPrompt,
   onClearInitialPrompt,
@@ -56,6 +63,10 @@ export function AiAssistantDrawer({
 }: {
   open: boolean;
   memberUid: string;
+  aiUser: User | null;
+  aiAuthBusy?: boolean;
+  onSignInAi?: () => Promise<void>;
+  onSignOutAi?: () => Promise<void>;
   state: WorkspaceState;
   initialPrompt?: string;
   onClearInitialPrompt?: () => void;
@@ -215,11 +226,21 @@ export function AiAssistantDrawer({
                   Assistant IA commercial
                 </h2>
                 <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  Historique synchronisé Firebase · réponses copiables
+                  {aiUser ? `Connecté IA : ${aiUser.email}` : 'Connexion Google requise uniquement pour l’IA'}
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              {aiUser && onSignOutAi && (
+                <button
+                  type="button"
+                  title="Déconnecter le compte Google de l’Assistant IA"
+                  onClick={() => void onSignOutAi()}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 title="Nouvelle conversation"
@@ -384,12 +405,40 @@ export function AiAssistantDrawer({
               </div>
             )}
           </div>
+        ) : !aiUser ? (
+          <div className="flex-1 overflow-y-auto p-5 flex flex-col justify-center">
+            <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-5 text-center space-y-3 dark:border-blue-900/60 dark:bg-blue-950/30">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-600 text-white">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Connecter Google pour l’Assistant IA
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Toute votre gestion (productions, ventes, CRM, licences Cloudflare V3) fonctionne déjà librement sans compte. La connexion Google Firebase est requise uniquement pour sécuriser l’accès à l’Assistant IA Gemini.
+              </p>
+              {onSignInAi && (
+                <div className="pt-1">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={aiAuthBusy}
+                    onClick={() => void onSignInAi()}
+                    className="w-full py-2.5"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    {aiAuthBusy ? 'Connexion Google…' : 'Connecter Google (Assistant IA)'}
+                  </Button>
+                </div>
+              )}
+            </div>
+          </div>
         ) : (
           <div className="flex-1 overflow-y-auto p-4 space-y-3">
             {messages.length === 0 ? (
               <div className="space-y-4">
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
-                  Posez vos questions commerciales ou collez un besoin client : chaque échange est sauvegardé dans votre historique Firebase et toutes les réponses sont copiables en un clic.
+                  Posez vos questions commerciales ou collez un besoin client : chaque échange est sauvegardé dans votre historique IA ({aiUser.email}) et toutes les réponses sont copiables en un clic.
                 </div>
                 <div className="space-y-2">
                   <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Raccourcis utiles</div>
@@ -474,6 +523,7 @@ export function AiAssistantDrawer({
           className="border-t border-slate-200 p-3 dark:border-slate-800"
           onSubmit={(e) => {
             e.preventDefault();
+            if (!aiUser) return;
             void sendMessage(input);
           }}
         >
@@ -481,16 +531,17 @@ export function AiAssistantDrawer({
             <Textarea
               rows={2}
               value={input}
+              disabled={!aiUser}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Demandez une relance, un chiffrage, des questions client…"
+              placeholder={aiUser ? 'Demandez une relance, un chiffrage, des questions client…' : 'Connectez Google ci-dessus pour discuter avec l’IA…'}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.shiftKey && aiUser) {
                   e.preventDefault();
                   void sendMessage(input);
                 }
               }}
             />
-            <Button type="submit" variant="primary" size="sm" disabled={busy || !input.trim()} className="h-10 px-3">
+            <Button type="submit" variant="primary" size="sm" disabled={!aiUser || busy || !input.trim()} className="h-10 px-3">
               <Send className="h-4 w-4" />
             </Button>
           </div>

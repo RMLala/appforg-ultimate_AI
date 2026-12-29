@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Plus } from 'lucide-react';
+import { ArrowRight, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   can,
   checkProjectStageGuard,
@@ -57,7 +57,14 @@ export function ProjectsView({
   const [healthFilter, setHealthFilter] = useState<'tous' | 'late' | 'blocked' | 'ontime'>('tous');
   const [assigneeFilter, setAssigneeFilter] = useState('');
   const [sortBy, setSortBy] = useState<'recent' | 'progress_desc' | 'deadline_asc' | 'name'>('recent');
+  const [showFilters, setShowFilters] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+
+  const activeFilterCount =
+    (stageFilter !== 'tous' ? 1 : 0) +
+    (healthFilter !== 'tous' ? 1 : 0) +
+    (assigneeFilter ? 1 : 0) +
+    (sortBy !== 'recent' ? 1 : 0);
   const [selected, setSelected] = useState<ProjectRecord | null>(null);
 
   // Create form
@@ -136,41 +143,52 @@ export function ProjectsView({
             { id: 'personal', label: 'Projets internes / perso', count: state.projects.filter((p) => p.personal).length },
           ]}
         />
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBar value={q} onChange={setQ} placeholder="Projet, client, étape…" />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <SearchBar value={q} onChange={setQ} placeholder="Projet, client, étape…" className="min-w-0 flex-1 sm:w-56" />
           {canWrite && (
-            <Button variant="primary" size="sm" onClick={openCreate}>
+            <Button variant="primary" size="sm" className="shrink-0 whitespace-nowrap" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" /> Nouveau projet
             </Button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select aria-label="Étape projet" className="w-auto" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant={showFilters || activeFilterCount > 0 ? 'primary' : 'secondary'}
+            className="sm:hidden"
+            onClick={() => setShowFilters((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filtres{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </Button>
+          <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300 sm:ml-auto">
+            {filtered.length} projet(s) affiché(s)
+          </div>
+        </div>
+        <div className={`${showFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
+          <Select aria-label="Étape projet" className="h-8 text-xs sm:w-auto" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
             <option value="tous">Toutes étapes</option>
             {PROJECT_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
           </Select>
-          <Select aria-label="Santé projet" className="w-auto" value={healthFilter} onChange={(e) => setHealthFilter(e.target.value as typeof healthFilter)}>
+          <Select aria-label="Santé projet" className="h-8 text-xs sm:w-auto" value={healthFilter} onChange={(e) => setHealthFilter(e.target.value as typeof healthFilter)}>
             <option value="tous">Tout état</option>
             <option value="late">En retard</option>
             <option value="blocked">Bloqué (garde financière)</option>
             <option value="ontime">Dans les délais</option>
           </Select>
-          <Select aria-label="Responsable" className="w-auto" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
+          <Select aria-label="Responsable" className="h-8 text-xs sm:w-auto" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
             <option value="">Tous responsables</option>
             {assignees.map((a) => <option key={a} value={a}>{a}</option>)}
           </Select>
-          <Select aria-label="Tri projets" className="w-auto" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+          <Select aria-label="Tri projets" className="h-8 text-xs sm:w-auto" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
             <option value="recent">Tri : Plus récents</option>
             <option value="progress_desc">Tri : Avancement %</option>
             <option value="deadline_asc">Tri : Échéance proche</option>
             <option value="name">Tri : Nom A→Z</option>
           </Select>
-        </div>
-        <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-          {filtered.length} projet(s) affiché(s)
         </div>
       </div>
 

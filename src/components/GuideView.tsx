@@ -43,6 +43,21 @@ const RESOURCE_LABELS: Record<ResourceKey, string> = {
 
 const TOPICS: GuideTopic[] = [
   {
+    id: 'activation_v31',
+    title: 'Activation obligatoire AppForge V3.1 & mode hors ligne',
+    category: 'Licence & Sécurité',
+    summary:
+      'Dès le lancement, l’application exige une licence active ou un essai officiel de 7 jours validé par le Worker Cloudflare V3.1 (aucun mode hors ligne libre sans activation).',
+    steps: [
+      '1. Au premier démarrage, saisissez votre clé de licence commerciale / OWNER MASTER ou démarrez votre essai officiel de 7 jours (calculé côté serveur).',
+      '2. L’appareil conserve une preuve signée ECDSA P-256 vérifiée automatiquement au lancement et au retour en ligne.',
+      '3. Toutes vos données métier (clients, conceptions, devis, factures, licences) fonctionnent en stockage local rapide, même hors connexion après activation.',
+      '4. La connexion Google / Firebase n’est plus demandée au démarrage : elle sert uniquement pour l’Assistant IA et la sauvegarde optionnelle de l’historique IA.',
+    ],
+    targetRoute: 'admin',
+    actionLabel: 'Voir le statut de licence & sauvegardes',
+  },
+  {
     id: 'parcours',
     title: 'Parcours commercial complet (6 étapes)',
     category: 'Workflow métier',
@@ -58,6 +73,20 @@ const TOPICS: GuideTopic[] = [
     ],
     targetRoute: 'dashboard',
     actionLabel: 'Voir le parcours sur le tableau de bord',
+  },
+  {
+    id: 'd1_external',
+    title: 'Visibilité & édition totale Cloudflare D1 (toutes applications)',
+    category: 'Licences & Cloud D1',
+    summary:
+      'Consultez, filtrez, modifiez et importez toutes les licences présentes dans Cloudflare D1, y compris celles créées depuis vos autres applications.',
+    steps: [
+      'Dans Licences & Cloud V3, déverrouillez votre coffre PIN (ou saisissez votre jeton en mémoire) : toutes les applications et jusqu’à 500 licences D1 se chargent automatiquement.',
+      'Cliquez sur « Détails / Éditer » sur n’importe quelle licence D1 (même issue d’une autre application) pour voir ses appareils enregistrés, ses quotas Cloud, le JSON brut et modifier client, e-mail, téléphone, formule, mode V3, expiration ou statut.',
+      'Utilisez « Synchroniser Apps D1 → Catalogue » et « Tout importer D1 → Local » pour rapatrier automatiquement applications, clients et licences D1 dans votre espace local.',
+    ],
+    targetRoute: 'licences',
+    actionLabel: 'Ouvrir Licences & Cloud V3',
   },
   {
     id: 'cdc_annexe',
@@ -90,44 +119,16 @@ const TOPICS: GuideTopic[] = [
     actionLabel: 'Aller dans Devis & Facturation',
   },
   {
-    id: 'search_filters',
-    title: 'Recherche globale (Ctrl+K), filtres avancés et tris',
-    category: 'Productivité',
-    summary:
-      'Retrouvez instantanément n’importe quel dossier ou filtrez finement vos tableaux par statut, client, plage de dates, priorité ou échéance.',
-    steps: [
-      'Appuyez sur Ctrl+K (ou Cmd+K sur Mac), ou cliquez sur « Rechercher » dans la barre supérieure pour chercher simultanément dans Clients, Prospects, Conceptions, Devis, Commandes, Factures, Projets, Licences et Catalogue.',
-      'Chaque module dispose d’une barre de filtres multicritères et de tri (par montant, date, client, priorité, échéance, complétude) avec compteur et total filtré calculé en direct.',
-      'Dans Devis & Facturation, vous pouvez aussi cliquer directement sur les en-têtes Client ou Total pour inverser le tri, et filtrer en 1 clic les factures en retard ou devis avec annexe CDC.',
-    ],
-    targetRoute: 'crm',
-    actionLabel: 'Tester sur Clients & Prospects',
-  },
-  {
-    id: 'guards_v3',
-    title: 'Garde-fous financiers, Circuit B & Licences Cloudflare V3',
-    category: 'Sécurité & Conformité',
-    summary:
-      'L’application protège la trésorerie et applique strictement les règles AppForge V3 sans jamais stocker de secrets admin en clair.',
-    steps: [
-      'Validation manuelle des paiements : un paiement déclaré reste « en attente » jusqu’à confirmation par la Direction ou un Administrateur.',
-      'Immuabilité des factures : une facture émise ne peut plus être modifiée ; toute régularisation passe par un Avoir traçable.',
-      'Circuit B des projets : le passage à « Conception » exige l’acompte encaissé ; « Solde reçu » et l’émission d’une licence commerciale exigent le paiement complet net d’avoirs.',
-      'Coffre Cloudflare V3 : vos jetons ADMIN_API_TOKEN / OWNER MASTER ne sont jamais enregistrés en clair dans le navigateur ou Firestore ; ils sont chiffrés localement (AES-GCM + PIN 4 chiffres + biométrie WebAuthn, effacement automatique après 5 échecs).',
-    ],
-    targetRoute: 'licences',
-    actionLabel: 'Accéder aux Licences & Cloud V3',
-  },
-  {
     id: 'ai_backup',
-    title: 'Assistant IA commercial & Sauvegardes (Download/Backup + Cloud)',
+    title: 'Assistant IA, Clé client & Sauvegarde Download/backup',
     category: 'IA & Sauvegardes',
     summary:
-      'Conversez avec l’assistant IA (historique persistant et copie directe des réponses) et sécurisez vos données en local et dans Firebase.',
+      'Connectez Google uniquement pour l’Assistant IA (avec guide et lien pour obtenir une clé Gemini sur Google AI Studio dans vos apps déployées), comparez Local vs Cloud anti-suppression et exportez vers Download/backup.',
     steps: [
-      'Ouvrez « Assistant IA » depuis la barre supérieure ou depuis un dossier (Conception guidée, Licences V3) : posez vos questions commerciales, techniques ou de rédaction et copiez chaque réponse en 1 clic.',
-      'Toutes vos conversations IA sont archivées dans votre historique personnel et réouvrables à tout moment.',
-      'Bouton « Sauvegarder » (Admin) : enregistre une copie instantanée dans le navigateur et exporte un fichier JSON dans votre dossier Backup (Download/Backup ou Téléchargements) en complément de la synchronisation temps réel Firebase Firestore.',
+      'Ouvrez « Assistant IA » depuis la barre supérieure ou depuis Conception/Licences : connectez votre compte Google dédié IA pour interroger le modèle et archiver vos conversations.',
+      'Pour les applications générées via Studio de conception : vous pouvez intégrer le guidage complet permettant à chaque client d’obtenir sa propre clé API Gemini sur https://aistudio.google.com/apikey et de la configurer via proxy serveur sécurisé.',
+      'Dans Paramètres & Sauvegardes → Sauvegardes, utilisez le comparateur Local vs Cloud anti-suppression pour détecter tout écart et lancer une fusion additive sans jamais effacer de dossiers locaux.',
+      'Le bouton « Sauvegarder » enregistre un instantané dans le navigateur et écrit automatiquement dans Download/backup sur Android (Capacitor) ou dans votre dossier Backup / Téléchargements sur navigateur/PWA.',
     ],
     targetRoute: 'admin',
     actionLabel: 'Gérer les sauvegardes et paramètres',
@@ -166,7 +167,7 @@ export function GuideView({
             Guide utilisateur & bonnes pratiques métier
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Connecté en tant que <strong>{member.name}</strong> ({member.role}). Retrouvez le parcours complet de commercialisation, la gestion des annexes cahier des charges, l’impression PDF, le partage WhatsApp/Messenger et vos droits d’accès.
+            Opérateur local actif : <strong>{member.name}</strong> ({member.role}). Retrouvez l’activation V3.1, la synchronisation Cloudflare D1 multi-applications, la protection anti-suppression et le parcours commercial complet.
           </p>
         </div>
         <SearchBar value={search} onChange={setSearch} placeholder="Rechercher dans le guide…" />
@@ -175,10 +176,10 @@ export function GuideView({
       {/* Quick highlights */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {[
-          { icon: Sparkles, title: 'Conception + IA', text: 'Pré-remplissage intelligent du cahier des charges et prompt prêt à copier.', route: 'conception' as RouteId },
+          { icon: Sparkles, title: 'Conception + IA', text: 'Pré-remplissage intelligent du cahier des charges (Google requis uniquement pour l’IA).', route: 'conception' as RouteId },
           { icon: FileCheck2, title: 'Devis + Annexe CDC', text: 'Liaison directe du cahier des charges dans le PDF et le partage.', route: 'ventes' as RouteId },
           { icon: Printer, title: 'PDF multi-pages & Partage', text: 'Impression A4 complète, HTML autonome, WhatsApp, Messenger & Texte.', route: 'ventes' as RouteId },
-          { icon: ShieldCheck, title: 'Règles V3 & Coffre PIN', text: 'Cloudflare D1 source de vérité, jeton chiffré par PIN 4 chiffres + biométrie.', route: 'licences' as RouteId },
+          { icon: ShieldCheck, title: 'Cloudflare D1 & Coffre PIN', text: 'Toutes vos licences D1 visibles et modifiables + sauvegarde Download/backup.', route: 'licences' as RouteId },
         ].map((card) => {
           const Icon = card.icon;
           return (

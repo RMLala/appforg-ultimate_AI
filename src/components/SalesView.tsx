@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Copy, Download, FileCheck2, Pencil, Plus, Printer, Share2 } from 'lucide-react';
+import { ArrowUpDown, Copy, Download, FileCheck2, Pencil, Plus, Printer, Share2, SlidersHorizontal } from 'lucide-react';
 import {
   addDaysIso,
   buildCsv,
@@ -104,6 +104,7 @@ export function SalesView({
   const [annexOnly, setAnnexOnly] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [sortBy, setSortBy] = useState<'recent' | 'oldest' | 'amount_desc' | 'amount_asc' | 'client'>('recent');
+  const [showFilters, setShowFilters] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
@@ -245,7 +246,15 @@ export function SalesView({
     setPage(1);
   };
 
-  const hasActiveFilters = Boolean(q || statusFilter !== 'tous' || clientFilter || dateFrom || dateTo || annexOnly || overdueOnly);
+  const activeFilterCount =
+    (clientFilter ? 1 : 0) +
+    (statusFilter !== 'tous' ? 1 : 0) +
+    (dateFrom ? 1 : 0) +
+    (dateTo ? 1 : 0) +
+    (annexOnly ? 1 : 0) +
+    (overdueOnly ? 1 : 0) +
+    (sortBy !== 'recent' ? 1 : 0);
+  const hasActiveFilters = Boolean(q || activeFilterCount > 0);
 
   const tabStats = useMemo(() => {
     if (tab === 'devis') return { count: quotes.length, sum: round2(quotes.reduce((s, x) => s + x.total, 0)), label: 'Total devis' };
@@ -363,7 +372,7 @@ export function SalesView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TabBar tabs={tabs} active={tab} onChange={switchTab} />
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <SearchBar
             value={q}
             onChange={(v) => {
@@ -371,107 +380,126 @@ export function SalesView({
               setPage(1);
             }}
             placeholder="Client, n°, référence…"
+            className="min-w-0 flex-1 sm:w-56"
           />
-          <Button variant="secondary" size="sm" onClick={exportCurrentTab}>
+          <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={exportCurrentTab}>
             <Download className="h-3.5 w-3.5" /> CSV
           </Button>
           {canSalesW && (
-            <Button variant="primary" size="sm" onClick={onNewQuote}>
+            <Button variant="primary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onNewQuote}>
               <Plus className="h-3.5 w-3.5" /> Nouveau devis
             </Button>
           )}
         </div>
       </div>
 
-      {/* Advanced Filters & Sorting Bar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-2.5 sm:px-3.5 sm:py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
-            <Select aria-label="Filtrer par client" className="w-full sm:w-40 text-xs py-1 px-2 h-8" value={clientFilter} onChange={(e) => { setClientFilter(e.target.value); setPage(1); }}>
-              <option value="">Tous les clients</option>
-              {state.clients.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </Select>
-
-            {tab === 'devis' && (
-              <Select aria-label="Statut devis" className="w-full sm:w-32 text-xs py-1 px-2 h-8" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-                <option value="tous">Tous statuts</option>
-                <option value="brouillon">Brouillon</option>
-                <option value="envoyé">Envoyé</option>
-                <option value="accepté">Accepté</option>
-                <option value="refusé">Refusé</option>
-                <option value="expiré">Expiré</option>
-              </Select>
-            )}
-
-            {tab === 'commandes' && (
-              <Select aria-label="Statut commande" className="w-full sm:w-32 text-xs py-1 px-2 h-8" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-                <option value="tous">Tous statuts</option>
-                <option value="confirmée">Confirmée</option>
-                <option value="en cours">En cours</option>
-                <option value="livrée">Livrée</option>
-                <option value="clôturée">Clôturée</option>
-              </Select>
-            )}
-
-            {tab === 'factures' && (
-              <Select aria-label="Statut facture" className="w-full sm:w-32 text-xs py-1 px-2 h-8" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-                <option value="tous">Tous statuts</option>
-                <option value="impayée">Impayée</option>
-                <option value="partielle">Partielle</option>
-                <option value="en retard">En retard</option>
-                <option value="payée">Payée</option>
-                <option value="soldée par avoir">Soldée par avoir</option>
-              </Select>
-            )}
-
-            {tab === 'paiements' && (
-              <Select aria-label="Statut paiement" className="w-full sm:w-32 text-xs py-1 px-2 h-8" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
-                <option value="tous">Tous statuts</option>
-                <option value="en attente">En attente</option>
-                <option value="confirmé">Confirmé</option>
-                <option value="rejeté">Rejeté</option>
-              </Select>
-            )}
-
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-slate-400">Du</span>
-              <Input type="date" aria-label="Du" title="Date début" className="w-full sm:w-32 text-xs py-1 px-1.5 h-8" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} />
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="text-[11px] text-slate-400">Au</span>
-              <Input type="date" aria-label="Au" title="Date fin" className="w-full sm:w-32 text-xs py-1 px-1.5 h-8" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} />
-            </div>
-
-            <Select aria-label="Trier" className="w-full sm:w-36 text-xs py-1 px-2 h-8" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
-              <option value="recent">Tri : Plus récents</option>
-              <option value="oldest">Tri : Plus anciens</option>
-              <option value="amount_desc">Tri : Montant décroissant</option>
-              <option value="amount_asc">Tri : Montant croissant</option>
-              <option value="client">Tri : Client A→Z</option>
-            </Select>
-
-            {tab === 'devis' && (
-              <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 text-xs py-1">
-                <input type="checkbox" checked={annexOnly} onChange={(e) => { setAnnexOnly(e.target.checked); setPage(1); }} />
-                <span>Avec CDC</span>
-              </label>
-            )}
-            {tab === 'factures' && (
-              <label className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 text-xs py-1">
-                <input type="checkbox" checked={overdueOnly} onChange={(e) => { setOverdueOnly(e.target.checked); setPage(1); }} />
-                <span>En retard</span>
-              </label>
-            )}
-
+      {/* Compact Mobile Header + Collapsible Filters & Sorting Bar */}
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:hidden">
+            <Button
+              size="sm"
+              variant={showFilters || activeFilterCount > 0 ? 'primary' : 'secondary'}
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filtres{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </Button>
             {hasActiveFilters && (
-              <Button size="sm" variant="ghost" onClick={resetFilters} className="text-xs h-8">Effacer</Button>
+              <Button size="sm" variant="ghost" onClick={resetFilters} className="h-8 text-xs">
+                Effacer
+              </Button>
             )}
           </div>
-          <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-            {tabStats.count} résultat(s) · {tabStats.label} : <span className="font-semibold text-slate-900 dark:text-slate-100">{formatMoney(tabStats.sum, cur)}</span>
+          <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300 sm:ml-auto">
+            {tabStats.count} résultat(s) · {tabStats.label} :{' '}
+            <span className="font-semibold text-slate-900 dark:text-slate-100">{formatMoney(tabStats.sum, cur)}</span>
           </div>
+        </div>
+
+        <div className={`${showFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-1.5 sm:mt-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2`}>
+          <Select aria-label="Filtrer par client" className="h-8 w-full px-2 py-1 text-xs sm:w-40" value={clientFilter} onChange={(e) => { setClientFilter(e.target.value); setPage(1); }}>
+            <option value="">Tous les clients</option>
+            {state.clients.map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+          </Select>
+
+          {tab === 'devis' && (
+            <Select aria-label="Statut devis" className="h-8 w-full px-2 py-1 text-xs sm:w-32" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+              <option value="tous">Tous statuts</option>
+              <option value="brouillon">Brouillon</option>
+              <option value="envoyé">Envoyé</option>
+              <option value="accepté">Accepté</option>
+              <option value="refusé">Refusé</option>
+              <option value="expiré">Expiré</option>
+            </Select>
+          )}
+
+          {tab === 'commandes' && (
+            <Select aria-label="Statut commande" className="h-8 w-full px-2 py-1 text-xs sm:w-36" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+              <option value="tous">Tous statuts</option>
+              <option value="confirmée">Confirmée</option>
+              <option value="en production">En production</option>
+              <option value="livrée">Livrée</option>
+            </Select>
+          )}
+
+          {tab === 'factures' && (
+            <Select aria-label="Statut facture" className="h-8 w-full px-2 py-1 text-xs sm:w-32" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+              <option value="tous">Tous statuts</option>
+              <option value="Émise">Émise</option>
+              <option value="Partielle">Partielle</option>
+              <option value="En attente">En attente</option>
+              <option value="Impayée">Impayée</option>
+              <option value="Soldée">Soldée</option>
+            </Select>
+          )}
+
+          {tab === 'paiements' && (
+            <Select aria-label="Statut paiement" className="h-8 w-full px-2 py-1 text-xs sm:w-32" value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}>
+              <option value="tous">Tous statuts</option>
+              <option value="en attente">En attente</option>
+              <option value="confirmé">Confirmé</option>
+              <option value="rejeté">Rejeté</option>
+            </Select>
+          )}
+
+          <div className="flex items-center gap-1">
+            <span className="text-[11px] text-slate-400">Du</span>
+            <Input type="date" aria-label="Du" title="Date début" className="h-8 w-full px-1.5 py-1 text-xs sm:w-32" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); setPage(1); }} />
+          </div>
+          <div className="flex items-center gap-1">
+            <span className="text-[11px] text-slate-400">Au</span>
+            <Input type="date" aria-label="Au" title="Date fin" className="h-8 w-full px-1.5 py-1 text-xs sm:w-32" value={dateTo} onChange={(e) => { setDateTo(e.target.value); setPage(1); }} />
+          </div>
+
+          <Select aria-label="Trier" className="h-8 w-full px-2 py-1 text-xs sm:w-36" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+            <option value="recent">Tri : Plus récents</option>
+            <option value="oldest">Tri : Plus anciens</option>
+            <option value="amount_desc">Tri : Montant décroissant</option>
+            <option value="amount_asc">Tri : Montant croissant</option>
+            <option value="client">Tri : Client A→Z</option>
+          </Select>
+
+          {tab === 'devis' && (
+            <label className="inline-flex items-center gap-1.5 py-1 text-xs text-slate-700 dark:text-slate-300">
+              <input type="checkbox" checked={annexOnly} onChange={(e) => { setAnnexOnly(e.target.checked); setPage(1); }} />
+              <span>Avec CDC</span>
+            </label>
+          )}
+          {tab === 'factures' && (
+            <label className="inline-flex items-center gap-1.5 py-1 text-xs text-slate-700 dark:text-slate-300">
+              <input type="checkbox" checked={overdueOnly} onChange={(e) => { setOverdueOnly(e.target.checked); setPage(1); }} />
+              <span>En retard</span>
+            </label>
+          )}
+
+          {hasActiveFilters && (
+            <Button size="sm" variant="ghost" onClick={resetFilters} className="hidden h-8 text-xs sm:inline-flex">
+              Effacer
+            </Button>
+          )}
         </div>
       </div>
 

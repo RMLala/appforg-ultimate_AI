@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Download, Mail, MessageSquare, Plus, Share2, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Mail, MessageSquare, Plus, Share2, SlidersHorizontal, Sparkles } from 'lucide-react';
 import {
   buildCsv,
   can,
@@ -64,6 +64,12 @@ export function CrmView({
   const [balanceFilter, setBalanceFilter] = useState<'tous' | 'due' | 'clean'>('tous');
   const [clientSort, setClientSort] = useState<'name' | 'ca_desc' | 'due_desc' | 'recent'>('name');
   const [showArchived, setShowArchived] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const activeFilterCount =
+    tab === 'prospects'
+      ? (leadStageFilter !== 'tous' ? 1 : 0) + (leadSourceFilter ? 1 : 0) + (leadSort !== 'recent' ? 1 : 0)
+      : (clientTypeFilter !== 'tous' ? 1 : 0) + (balanceFilter !== 'tous' ? 1 : 0) + (clientSort !== 'name' ? 1 : 0) + (showArchived ? 1 : 0);
 
   const [leadModalOpen, setLeadModalOpen] = useState(false);
   const [clientModal, setClientModal] = useState<{ open: boolean; editing: ClientRecord | null }>({ open: false, editing: null });
@@ -173,24 +179,44 @@ export function CrmView({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBar
-            value={q}
-            onChange={setQ}
-            placeholder={tab === 'prospects' ? 'Rechercher nom, société, source, étape…' : 'Rechercher nom, numéro, NIF, tél…'}
-          />
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1 sm:max-w-md">
+            <SearchBar
+              value={q}
+              onChange={setQ}
+              placeholder={tab === 'prospects' ? 'Rechercher nom, société, source, étape…' : 'Rechercher nom, numéro, NIF, tél…'}
+              className="min-w-0 flex-1"
+            />
+            <Button
+              size="sm"
+              variant={showFilters || activeFilterCount > 0 ? 'primary' : 'secondary'}
+              className="shrink-0 whitespace-nowrap sm:hidden"
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filtres{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </Button>
+          </div>
+          <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300 sm:text-right">
+            {tab === 'prospects'
+              ? `${filteredLeads.length} prospect(s) · Potentiel : ${formatMoney(filteredLeads.reduce((s, x) => s + (x.estimatedValue || 0), 0), cur)}`
+              : `${filteredClients.length} client(s) · Dû total : ${formatMoney(filteredClients.reduce((s, c) => s + clientStats(c.id).due, 0), cur)}`}
+          </div>
+        </div>
+
+        <div className={`${showFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
           {tab === 'prospects' ? (
             <>
-              <Select aria-label="Étape prospect" className="w-auto" value={leadStageFilter} onChange={(e) => setLeadStageFilter(e.target.value)}>
+              <Select aria-label="Étape prospect" className="h-8 text-xs sm:w-auto" value={leadStageFilter} onChange={(e) => setLeadStageFilter(e.target.value)}>
                 <option value="tous">Toutes étapes</option>
                 {LEAD_STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
               </Select>
-              <Select aria-label="Source prospect" className="w-auto" value={leadSourceFilter} onChange={(e) => setLeadSourceFilter(e.target.value)}>
+              <Select aria-label="Source prospect" className="h-8 text-xs sm:w-auto" value={leadSourceFilter} onChange={(e) => setLeadSourceFilter(e.target.value)}>
                 <option value="">Toutes sources</option>
                 {leadSources.map((src) => <option key={src} value={src}>{src}</option>)}
               </Select>
-              <Select aria-label="Tri prospects" className="w-auto" value={leadSort} onChange={(e) => setLeadSort(e.target.value as typeof leadSort)}>
+              <Select aria-label="Tri prospects" className="h-8 text-xs sm:w-auto" value={leadSort} onChange={(e) => setLeadSort(e.target.value as typeof leadSort)}>
                 <option value="recent">Tri : Plus récents</option>
                 <option value="value_desc">Tri : Valeur décroissante</option>
                 <option value="value_asc">Tri : Valeur croissante</option>
@@ -199,17 +225,17 @@ export function CrmView({
             </>
           ) : (
             <>
-              <Select aria-label="Type client" className="w-auto" value={clientTypeFilter} onChange={(e) => setClientTypeFilter(e.target.value as typeof clientTypeFilter)}>
+              <Select aria-label="Type client" className="h-8 text-xs sm:w-auto" value={clientTypeFilter} onChange={(e) => setClientTypeFilter(e.target.value as typeof clientTypeFilter)}>
                 <option value="tous">Tous types</option>
                 <option value="entreprise">Entreprise</option>
                 <option value="particulier">Particulier</option>
               </Select>
-              <Select aria-label="Solde client" className="w-auto" value={balanceFilter} onChange={(e) => setBalanceFilter(e.target.value as typeof balanceFilter)}>
+              <Select aria-label="Solde client" className="h-8 text-xs sm:w-auto" value={balanceFilter} onChange={(e) => setBalanceFilter(e.target.value as typeof balanceFilter)}>
                 <option value="tous">Tous soldes</option>
                 <option value="due">Avec solde dû</option>
                 <option value="clean">Soldé (0 dû)</option>
               </Select>
-              <Select aria-label="Tri clients" className="w-auto" value={clientSort} onChange={(e) => setClientSort(e.target.value as typeof clientSort)}>
+              <Select aria-label="Tri clients" className="h-8 text-xs sm:w-auto" value={clientSort} onChange={(e) => setClientSort(e.target.value as typeof clientSort)}>
                 <option value="name">Tri : Nom A→Z</option>
                 <option value="ca_desc">Tri : CA décroissant</option>
                 <option value="due_desc">Tri : Solde dû décroissant</option>
@@ -221,11 +247,6 @@ export function CrmView({
               </label>
             </>
           )}
-        </div>
-        <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-          {tab === 'prospects'
-            ? `${filteredLeads.length} prospect(s) · Potentiel : ${formatMoney(filteredLeads.reduce((s, x) => s + (x.estimatedValue || 0), 0), cur)}`
-            : `${filteredClients.length} client(s) · Dû total : ${formatMoney(filteredClients.reduce((s, c) => s + clientStats(c.id).due, 0), cur)}`}
         </div>
       </div>
 

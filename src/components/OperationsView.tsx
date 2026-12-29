@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ExternalLink, Plus } from 'lucide-react';
+import { ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
 import { can, dateFr, DELIVERY_STEPS, isoDay, isValidSafeUrl } from '../domain/domain';
 import type {
   MemberRecord,
@@ -69,7 +69,15 @@ export function OperationsView({
   const [clientFilter, setClientFilter] = useState('');
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [sortBy, setSortBy] = useState<'recent' | 'priority_desc' | 'due_asc'>('recent');
+  const [showFilters, setShowFilters] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+
+  const activeFilterCount =
+    (statusFilter ? 1 : 0) +
+    (priorityFilter ? 1 : 0) +
+    (clientFilter ? 1 : 0) +
+    (overdueOnly ? 1 : 0) +
+    (sortBy !== 'recent' ? 1 : 0);
   const [editing, setEditing] = useState<OperationRecord | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -147,31 +155,43 @@ export function OperationsView({
             count: state.operations.filter((o) => o.kind === k).length,
           }))}
         />
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBar value={q} onChange={setQ} placeholder="Titre, n°, version…" />
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <SearchBar value={q} onChange={setQ} placeholder="Titre, n°, version…" className="min-w-0 flex-1 sm:w-56" />
           {canWrite && (
-            <Button variant="primary" size="sm" onClick={openCreate}>
+            <Button variant="primary" size="sm" className="shrink-0 whitespace-nowrap" onClick={openCreate}>
               <Plus className="h-3.5 w-3.5" /> {tabMeta[tab].newLabel}
             </Button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
-          <Select aria-label="Statut opération" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="w-auto">
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button
+            size="sm"
+            variant={showFilters || activeFilterCount > 0 ? 'primary' : 'secondary'}
+            className="sm:hidden"
+            onClick={() => setShowFilters((v) => !v)}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Filtres{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+          </Button>
+          <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300 sm:ml-auto">{filtered.length} élément(s)</div>
+        </div>
+        <div className={`${showFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
+          <Select aria-label="Statut opération" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-8 text-xs sm:w-auto">
             <option value="">Tous statuts</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>{s}</option>
             ))}
           </Select>
-          <Select aria-label="Priorité opération" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="w-auto">
+          <Select aria-label="Priorité opération" value={priorityFilter} onChange={(e) => setPriorityFilter(e.target.value)} className="h-8 text-xs sm:w-auto">
             <option value="">Toutes priorités</option>
             {PRIORITIES.map((p) => (
               <option key={p} value={p}>{p}</option>
             ))}
           </Select>
-          <Select aria-label="Client opération" value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="w-40">
+          <Select aria-label="Client opération" value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="h-8 text-xs sm:w-40">
             <option value="">Tous clients</option>
             {state.clients.map((c) => (
               <option key={c.id} value={c.id}>{c.name}</option>
@@ -181,13 +201,12 @@ export function OperationsView({
             <input type="checkbox" checked={overdueOnly} onChange={(e) => setOverdueOnly(e.target.checked)} />
             En retard uniquement
           </label>
-          <Select aria-label="Tri opérations" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="w-auto">
+          <Select aria-label="Tri opérations" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="h-8 text-xs sm:w-auto">
             <option value="recent">Tri : Plus récents</option>
             <option value="priority_desc">Tri : Priorité</option>
             <option value="due_asc">Tri : Échéance proche</option>
           </Select>
         </div>
-        <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">{filtered.length} élément(s)</div>
       </div>
 
       {filtered.length === 0 ? (

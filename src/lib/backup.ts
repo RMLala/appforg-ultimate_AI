@@ -1,8 +1,11 @@
-import { downloadTextFile } from '../domain/domain';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { DEFAULT_WORKER_URL, downloadTextFile, round2 } from '../domain/domain';
 import type { WorkspaceState } from '../types';
 
 const LOCAL_BACKUPS_KEY = 'appforge_local_backups_v1';
 const AUTO_BACKUP_KEY = 'appforge_auto_backup_enabled';
+const CLOUD_REF_BACKUP_KEY = 'appforge_cloud_reference_snapshot_v1';
 const MAX_LOCAL_SNAPSHOTS = 5;
 
 const IDB_NAME = 'appforge_backup_handles';
@@ -26,6 +29,45 @@ export interface LocalBackupSnapshot {
   json: string;
 }
 
+export const TRACKED_BACKUP_ENTITIES = [
+  { key: 'clients', label: 'Clients' },
+  { key: 'leads', label: 'Prospects' },
+  { key: 'products', label: 'Catalogue Produits' },
+  { key: 'blueprints', label: 'Cahiers des charges' },
+  { key: 'quotes', label: 'Devis' },
+  { key: 'orders', label: 'Commandes' },
+  { key: 'invoices', label: 'Factures' },
+  { key: 'credits', label: 'Avoirs' },
+  { key: 'payments', label: 'Paiements' },
+  { key: 'projects', label: 'Projets' },
+  { key: 'licenses', label: 'Licences' },
+  { key: 'operations', label: 'Opérations & SAV' },
+] as const;
+
+export type TrackedEntityKey = (typeof TRACKED_BACKUP_ENTITIES)[number]['key'];
+
+export interface EntityDiffSummary {
+  key: TrackedEntityKey;
+  label: string;
+  localCount: number;
+  remoteCount: number;
+  onlyInLocalCount: number;
+  onlyInRemoteCount: number;
+  onlyInLocalIds: string[];
+  onlyInRemoteIds: string[];
+}
+
+export interface LocalVsCloudComparison {
+  remoteExportedAt?: string;
+  remoteSource: string;
+  totalLocal: number;
+  totalRemote: number;
+  missingLocallyCount: number;
+  onlyLocalCount: number;
+  deletionRisk: boolean;
+  entities: EntityDiffSummary[];
+}
+
 export function buildWorkspaceBackupJson(state: WorkspaceState): {
   filename: string;
   json: string;
@@ -37,6 +79,7 @@ export function buildWorkspaceBackupJson(state: WorkspaceState): {
   const filename = `appforge-backup-v2-${stamp}.json`;
   const payload = {
     schema: 2,
+    appVersion: 'v1.0.0',
     exportedAt: now.toISOString(),
     company: state.config,
     counters: state.counters,
@@ -97,7 +140,6 @@ export function saveLocalBrowserBackup(state: WorkspaceState): LocalBackupSnapsh
       localStorage.setItem(LOCAL_BACKUPS_KEY, JSON.stringify(next));
       return snap;
     } catch {
-      // Evict oldest snapshot if localStorage quota is tight
       if (next.length === 1) break;
       next = next.slice(0, next.length - 1);
     }
@@ -130,7 +172,7 @@ export function setAutoBackupEnabled(enabled: boolean) {
   }
 }
 
-// ---------- File System Access API for Download/Backup folder ----------
+// ---------- File System Access API & Capacitor Filesystem (Download/backup) ----------
 interface DirectoryHandleLike {
   name: string;
   queryPermission?: (opts?: { mode?: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
@@ -138,6 +180,14 @@ interface DirectoryHandleLike {
   getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<{
     createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
   }>;
+}
+
+export function isCapacitorNative(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
 }
 
 export function supportsDirectoryPicker(): boolean {
@@ -225,12 +275,41 @@ export async function pickDownloadBackupDirectory(): Promise<{ name: string } | 
   return { name: handle.name };
 }
 
+async function writeCapacitorDownloadBackup(filename: string, json: string): Promise<{ uri: string; folder: string }> {
+  try {
+    await Filesystem.requestPermissions().catch(() => undefined);
+    const res = await Filesystem.writeFile({
+      path: `Download/backup/${filename}`,
+      data: json,
+      directory: Directory.ExternalStorage,
+      encoding: Encoding.UTF8,
+      recursive: true,
+    });
+    return { uri: res.uri, folder: 'Download/backup' };
+  } catch {
+    const res = await Filesystem.writeFile({
+      path: `Download/backup/${filename}`,
+      data: json,
+      directory: Directory.Documents,
+      encoding: Encoding.UTF8,
+      recursive: true,
+    });
+    return { uri: res.uri, folder: 'Documents/Download/backup' };
+  }
+}
+
 export async function exportBackupToLocalAndDownloads(state: WorkspaceState): Promise<{
   snapshot: LocalBackupSnapshot;
-  delivery: 'directory' | 'download';
+  delivery: 'capacitor' | 'directory' | 'download';
   folderName?: string;
 }> {
   const snapshot = saveLocalBrowserBackup(state);
+
+  if (isCapacitorNative()) {
+    const saved = await writeCapacitorDownloadBackup(snapshot.filename, snapshot.json);
+    return { snapshot, delivery: 'capacitor', folderName: saved.folder };
+  }
+
   const handle = await getSavedBackupDirHandle();
   if (handle) {
     try {
@@ -246,9 +325,195 @@ export async function exportBackupToLocalAndDownloads(state: WorkspaceState): Pr
         return { snapshot, delivery: 'directory', folderName: handle.name };
       }
     } catch {
-      // Fallback to browser download below if handle permission fails
+      // Fallback to browser download below
     }
   }
   downloadTextFile(`Backup-${snapshot.filename}`, snapshot.json, 'application/json');
   return { snapshot, delivery: 'download' };
+}
+
+// ---------- Local vs Cloud Anti-Suppression Comparison & Cloud Backup ----------
+export function getSavedCloudReferenceSnapshot(): { savedAt: string; rawJson: string } | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(CLOUD_REF_BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: string; rawJson?: string };
+    if (parsed?.rawJson) return { savedAt: parsed.savedAt || '', rawJson: parsed.rawJson };
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveCloudReferenceSnapshot(rawJson: string): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(
+      CLOUD_REF_BACKUP_KEY,
+      JSON.stringify({ savedAt: new Date().toISOString(), rawJson })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function compareLocalVsRemoteSnapshot(
+  localState: WorkspaceState,
+  remoteRaw: Record<string, unknown>,
+  remoteSource = 'Instantané Cloud / Référence'
+): LocalVsCloudComparison {
+  const entities: EntityDiffSummary[] = [];
+  let totalLocal = 0;
+  let totalRemote = 0;
+  let missingLocallyCount = 0;
+  let onlyLocalCount = 0;
+
+  for (const meta of TRACKED_BACKUP_ENTITIES) {
+    const localArr = (localState[meta.key] || []) as Array<{ id?: string }>;
+    const remoteArr = Array.isArray(remoteRaw[meta.key])
+      ? (remoteRaw[meta.key] as Array<{ id?: string }>)
+      : [];
+
+    const localIds = new Set(localArr.map((x) => String(x?.id || '')).filter(Boolean));
+    const remoteIds = new Set(remoteArr.map((x) => String(x?.id || '')).filter(Boolean));
+
+    const onlyInLocalIds = [...localIds].filter((id) => !remoteIds.has(id));
+    const onlyInRemoteIds = [...remoteIds].filter((id) => !localIds.has(id));
+
+    totalLocal += localArr.length;
+    totalRemote += remoteArr.length;
+    onlyLocalCount += onlyInLocalIds.length;
+    missingLocallyCount += onlyInRemoteIds.length;
+
+    entities.push({
+      key: meta.key,
+      label: meta.label,
+      localCount: localArr.length,
+      remoteCount: remoteArr.length,
+      onlyInLocalCount: onlyInLocalIds.length,
+      onlyInRemoteCount: onlyInRemoteIds.length,
+      onlyInLocalIds,
+      onlyInRemoteIds,
+    });
+  }
+
+  return {
+    remoteExportedAt: typeof remoteRaw.exportedAt === 'string' ? remoteRaw.exportedAt : undefined,
+    remoteSource,
+    totalLocal,
+    totalRemote,
+    missingLocallyCount,
+    onlyLocalCount,
+    deletionRisk: missingLocallyCount > 0 || onlyLocalCount > 0,
+    entities,
+  };
+}
+
+/** Anti-suppression additive union merge: never drops local items while restoring missing remote items */
+export function buildAntiSuppressionMergedBackup(
+  localState: WorkspaceState,
+  remoteRaw: Record<string, unknown>
+): string {
+  const merged: Record<string, unknown> = {
+    schema: 2,
+    exportedAt: new Date().toISOString(),
+    company: localState.config,
+    counters: { ...(remoteRaw.counters as Record<string, number> | undefined), ...localState.counters },
+  };
+
+  // Preserve highest counter numbers
+  const remoteCounters = (remoteRaw.counters && typeof remoteRaw.counters === 'object' ? remoteRaw.counters : {}) as Record<string, number>;
+  const nextCounters: Record<string, number> = { ...localState.counters };
+  for (const [k, v] of Object.entries(remoteCounters)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) nextCounters[k] = Math.max(Number(nextCounters[k] || 0), n);
+  }
+  merged.counters = nextCounters;
+
+  for (const meta of TRACKED_BACKUP_ENTITIES) {
+    const localArr = (localState[meta.key] || []) as unknown as Array<Record<string, unknown>>;
+    const remoteArr = Array.isArray(remoteRaw[meta.key])
+      ? (remoteRaw[meta.key] as Array<Record<string, unknown>>)
+      : [];
+
+    const byId = new Map<string, Record<string, unknown>>();
+    for (const item of remoteArr) {
+      const id = String(item?.id || '');
+      if (id) byId.set(id, item);
+    }
+    for (const item of localArr) {
+      const id = String(item?.id || '');
+      if (id) byId.set(id, item);
+    }
+    merged[meta.key] = [...byId.values()];
+  }
+
+  return JSON.stringify(merged, null, 2);
+}
+
+export async function pushCloudBackupToWorker(
+  workerUrl: string,
+  cloudOrProofToken: string,
+  state: WorkspaceState
+): Promise<{ ok: boolean; snapshotId?: string; bytes: number }> {
+  if (!cloudOrProofToken.trim()) {
+    throw new Error('Aucun jeton Cloud V3.1 actif. Activez une licence Cloud pour synchroniser.');
+  }
+  const base = (workerUrl || DEFAULT_WORKER_URL).trim().replace(/\/$/, '');
+  const { filename, json } = buildWorkspaceBackupJson(state);
+  const res = await fetch(`${base}/v1/workspace/backup`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${cloudOrProofToken.trim()}`,
+    },
+    body: JSON.stringify({
+      filename,
+      payload: json,
+      sizeBytes: round2(new Blob([json]).size),
+      appVersion: 'v1.0.0',
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(String(data.error || `Sauvegarde Cloud Worker refusée (HTTP ${res.status}).`));
+  }
+  saveCloudReferenceSnapshot(json);
+  return {
+    ok: true,
+    snapshotId: String(data.id || data.backupId || ''),
+    bytes: new Blob([json]).size,
+  };
+}
+
+export async function pullLatestCloudBackupFromWorker(
+  workerUrl: string,
+  cloudOrProofToken: string
+): Promise<{ json: string; exportedAt?: string; filename?: string }> {
+  if (!cloudOrProofToken.trim()) {
+    throw new Error('Aucun jeton Cloud V3.1 actif.');
+  }
+  const base = (workerUrl || DEFAULT_WORKER_URL).trim().replace(/\/$/, '');
+  const res = await fetch(`${base}/v1/workspace/backup`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${cloudOrProofToken.trim()}` },
+    cache: 'no-store',
+  });
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) {
+    throw new Error(String(data.error || `Lecture Cloud Worker refusée (HTTP ${res.status}).`));
+  }
+  const rawJson =
+    typeof data.payload === 'string'
+      ? data.payload
+      : typeof data.json === 'string'
+        ? data.json
+        : JSON.stringify(data.payload || data.backup || data, null, 2);
+  saveCloudReferenceSnapshot(rawJson);
+  return {
+    json: rawJson,
+    exportedAt: typeof data.createdAt === 'string' ? data.createdAt : undefined,
+    filename: typeof data.filename === 'string' ? data.filename : undefined,
+  };
 }

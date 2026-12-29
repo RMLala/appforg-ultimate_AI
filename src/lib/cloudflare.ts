@@ -1,7 +1,16 @@
-import type { CfApp, CfAppPolicy, CfCloudEntitlements, CfLicense, CfSession, CfTrial, LicenseMode } from '../types';
+import type {
+  CfApp,
+  CfAppPolicy,
+  CfCloudEntitlements,
+  CfDevice,
+  CfLicense,
+  CfSession,
+  CfTrial,
+  LicenseMode,
+} from '../types';
 import { DEFAULT_WORKER_URL, isValidSafeUrl } from '../domain/domain';
 
-const TIMEOUT_MS = 10000;
+const TIMEOUT_MS = 12000;
 
 export class CloudflareError extends Error {
   status?: number;
@@ -89,6 +98,175 @@ function extractError(data: unknown, rawText: string, status: number): string {
   return `Erreur Worker (HTTP ${status}) : ${rawText.slice(0, 180)}`;
 }
 
+// ---------- Normalizers (supports camelCase & D1 snake_case payloads across all Worker versions) ----------
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function strVal(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  }
+  return '';
+}
+
+function optBoolVal(obj: Record<string, unknown>, ...keys: string[]): boolean | undefined {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'boolean') return val;
+    if (val === 1 || val === '1' || val === 'true') return true;
+    if (val === 0 || val === '0' || val === 'false') return false;
+  }
+  return undefined;
+}
+
+function optNumVal(obj: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string' && val.trim() !== '' && Number.isFinite(Number(val))) return Number(val);
+  }
+  return undefined;
+}
+
+function unwrapArray(data: unknown, keys: string[]): unknown[] {
+  if (Array.isArray(data)) return data;
+  const obj = asRecord(data);
+  for (const k of keys) {
+    if (Array.isArray(obj[k])) return obj[k] as unknown[];
+  }
+  if (obj.data && typeof obj.data === 'object') {
+    const inner = asRecord(obj.data);
+    if (Array.isArray(obj.data)) return obj.data;
+    for (const k of keys) {
+      if (Array.isArray(inner[k])) return inner[k] as unknown[];
+    }
+  }
+  return [];
+}
+
+function normalizeLicenseMode(raw: unknown, plan: string): LicenseMode {
+  const s = String(raw || '').toLowerCase();
+  const p = String(plan || '').toLowerCase();
+  if (s === 'owner_master' || p === 'owner' || p === 'owner_master') return 'owner_master';
+  if (s === 'collaborative' || s === 'collab' || s === 'workspace') return 'collaborative';
+  return 'individual';
+}
+
+export function normalizeCfDevice(raw: unknown): CfDevice {
+  const obj = asRecord(raw);
+  return {
+    ...obj,
+    id: strVal(obj, 'id', 'device_id', 'deviceId') || undefined,
+    deviceId: strVal(obj, 'deviceId', 'device_id', 'installationId', 'installation_id', 'id') || undefined,
+    label: strVal(obj, 'label', 'deviceName', 'device_name', 'name', 'hostname') || undefined,
+    deviceName: strVal(obj, 'deviceName', 'device_name', 'label', 'name') || undefined,
+    platform: strVal(obj, 'platform', 'os') || undefined,
+    appVersion: strVal(obj, 'appVersion', 'app_version', 'version') || undefined,
+    activatedAt: strVal(obj, 'activatedAt', 'activated_at', 'createdAt', 'created_at') || undefined,
+    lastSeenAt: strVal(obj, 'lastSeenAt', 'last_seen_at', 'updatedAt', 'updated_at') || undefined,
+    ip: strVal(obj, 'ip', 'ipAddress', 'ip_address') || undefined,
+  };
+}
+
+export function normalizeCfAppPolicy(raw: unknown, fallbackProductId = ''): CfAppPolicy {
+  const obj = asRecord(raw);
+  const nested = asRecord(obj.features || obj.policy);
+  const src = Object.keys(nested).length > 0 ? { ...obj, ...nested } : obj;
+  return {
+    productId: (strVal(src, 'productId', 'product_id', 'id') || fallbackProductId).toUpperCase(),
+    cloudEnabled: optBoolVal(src, 'cloudEnabled', 'cloud_enabled') ?? false,
+    workspaceEnabled: optBoolVal(src, 'workspaceEnabled', 'workspace_enabled') ?? false,
+    collaborationEnabled: optBoolVal(src, 'collaborationEnabled', 'collaboration_enabled') ?? false,
+    maxUsers: Math.max(1, optNumVal(src, 'maxUsers', 'max_users') ?? 1),
+    maxDevices: Math.max(1, optNumVal(src, 'maxDevices', 'max_devices') ?? 10),
+    updatedAt: strVal(src, 'updatedAt', 'updated_at') || undefined,
+  };
+}
+
+export function normalizeCfApp(raw: unknown): CfApp {
+  const obj = asRecord(raw);
+  const productId = strVal(obj, 'productId', 'product_id', 'appId', 'app_id', 'id').toUpperCase();
+  const hasPolicyFields =
+    obj.policy !== undefined ||
+    obj.features !== undefined ||
+    obj.cloudEnabled !== undefined ||
+    obj.cloud_enabled !== undefined ||
+    obj.collaborationEnabled !== undefined ||
+    obj.collaboration_enabled !== undefined;
+  const policy = hasPolicyFields ? normalizeCfAppPolicy(obj, productId) : undefined;
+  return {
+    productId,
+    name: strVal(obj, 'name', 'appName', 'app_name', 'title') || productId,
+    status: strVal(obj, 'status') || 'active',
+    description: strVal(obj, 'description', 'notes') || undefined,
+    createdAt: strVal(obj, 'createdAt', 'created_at') || undefined,
+    updatedAt: strVal(obj, 'updatedAt', 'updated_at') || undefined,
+    cloudEnabled: policy?.cloudEnabled ?? optBoolVal(obj, 'cloudEnabled', 'cloud_enabled'),
+    workspaceEnabled: policy?.workspaceEnabled ?? optBoolVal(obj, 'workspaceEnabled', 'workspace_enabled'),
+    collaborationEnabled: policy?.collaborationEnabled ?? optBoolVal(obj, 'collaborationEnabled', 'collaboration_enabled'),
+    maxUsers: policy?.maxUsers ?? optNumVal(obj, 'maxUsers', 'max_users'),
+    maxDevices: policy?.maxDevices ?? optNumVal(obj, 'maxDevices', 'max_devices'),
+    policy,
+    raw: obj,
+  };
+}
+
+export function normalizeCfLicense(raw: unknown): CfLicense {
+  const obj = asRecord(raw);
+  const cloudObj = asRecord(obj.cloud);
+  const plan = strVal(obj, 'plan', 'licenseType', 'license_type') || 'annual';
+  const mode = normalizeLicenseMode(strVal(obj, 'licenseMode', 'license_mode', 'mode'), plan);
+  const rawDevices = Array.isArray(obj.devices) ? obj.devices : [];
+  const devices = rawDevices.map(normalizeCfDevice);
+  const activations =
+    optNumVal(obj, 'activations', 'activationsCount', 'activations_count', 'deviceCount', 'device_count') ??
+    (devices.length > 0 ? devices.length : 0);
+
+  return {
+    id: strVal(obj, 'id', 'licenseId', 'license_id'),
+    productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id').toUpperCase(),
+    codePrefix: strVal(obj, 'codePrefix', 'code_prefix', 'keyPrefix', 'key_prefix', 'maskedCode') || undefined,
+    customerName: strVal(obj, 'customerName', 'customer_name', 'clientName', 'client_name', 'holderName') || 'Titulaire D1',
+    customerEmail: strVal(obj, 'customerEmail', 'customer_email', 'email') || undefined,
+    customerPhone: strVal(obj, 'customerPhone', 'customer_phone', 'phone', 'telephone') || undefined,
+    status: strVal(obj, 'status') || 'active',
+    plan,
+    licenseMode: mode,
+    maxDevices: Math.max(1, optNumVal(obj, 'maxDevices', 'max_devices') ?? 1),
+    expiresAt:
+      obj.expiresAt === null || obj.expires_at === null
+        ? null
+        : strVal(obj, 'expiresAt', 'expires_at') || null,
+    paymentReference: strVal(obj, 'paymentReference', 'payment_reference', 'paymentRef', 'payment_ref') || undefined,
+    createdAt: strVal(obj, 'createdAt', 'created_at', 'issuedAt', 'issued_at') || undefined,
+    updatedAt: strVal(obj, 'updatedAt', 'updated_at') || undefined,
+    activations,
+    devices: devices.length > 0 ? devices : undefined,
+    cloudEnabled: optBoolVal(obj, 'cloudEnabled', 'cloud_enabled') ?? optBoolVal(cloudObj, 'enabled'),
+    cloudMaxBytes: optNumVal(obj, 'cloudMaxBytes', 'cloud_max_bytes', 'maxBytes') ?? optNumVal(cloudObj, 'maxBytes', 'max_bytes'),
+    cloudRequestsDay:
+      optNumVal(obj, 'cloudRequestsDay', 'cloud_requests_day', 'requestsDay') ?? optNumVal(cloudObj, 'requestsDay', 'requests_day'),
+    revokeReason: strVal(obj, 'revokeReason', 'revoke_reason') || undefined,
+    notes: strVal(obj, 'notes', 'note', 'comment') || undefined,
+    raw: obj,
+  };
+}
+
+export function normalizeCfTrial(raw: unknown): CfTrial {
+  const obj = asRecord(raw);
+  return {
+    ...obj,
+    productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id').toUpperCase(),
+    installationHash: strVal(obj, 'installationHash', 'installation_hash', 'installationId', 'installation_id') || undefined,
+    deviceName: strVal(obj, 'deviceName', 'device_name') || undefined,
+    startedAt: strVal(obj, 'startedAt', 'started_at', 'createdAt', 'created_at') || undefined,
+    expiresAt: strVal(obj, 'expiresAt', 'expires_at') || undefined,
+    status: strVal(obj, 'status') || 'active',
+  };
+}
+
 // ---------- Public endpoints ----------
 export async function checkWorkerPublic(workerUrl: string): Promise<{
   healthOk: boolean;
@@ -120,21 +298,12 @@ export async function checkWorkerPublic(workerUrl: string): Promise<{
   };
 }
 
-// ---------- Authenticated Admin V3 endpoints ----------
+// ---------- Authenticated Admin V3 / V3.1 endpoints ----------
 export async function fetchCfApps(session: CfSession): Promise<CfApp[]> {
   assertAuthSession(session);
-  const res = await cfFetch<{ apps?: CfApp[]; results?: CfApp[]; products?: CfApp[] } | CfApp[]>(
-    session.workerUrl,
-    '/admin/apps',
-    { method: 'GET' },
-    session
-  );
+  const res = await cfFetch<unknown>(session.workerUrl, '/admin/apps', { method: 'GET' }, session);
   if (!res.ok) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  if (Array.isArray(res.data)) return res.data;
-  if (res.data && Array.isArray(res.data.apps)) return res.data.apps;
-  if (res.data && Array.isArray(res.data.products)) return res.data.products;
-  if (res.data && Array.isArray(res.data.results)) return res.data.results;
-  return [];
+  return unwrapArray(res.data, ['apps', 'products', 'items', 'records', 'results']).map(normalizeCfApp);
 }
 
 export async function createCfApp(
@@ -154,27 +323,19 @@ export async function createCfApp(
 
 export async function fetchCfAppPolicy(session: CfSession, productId: string): Promise<CfAppPolicy> {
   assertAuthSession(session);
-  const res = await cfFetch<CfAppPolicy>(
+  const res = await cfFetch<unknown>(
     session.workerUrl,
     `/admin/apps/${encodeURIComponent(productId.toUpperCase())}/features`,
     { method: 'GET' },
     session
   );
   if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  return {
-    productId: res.data.productId || productId.toUpperCase(),
-    cloudEnabled: Boolean(res.data.cloudEnabled),
-    workspaceEnabled: Boolean(res.data.workspaceEnabled),
-    collaborationEnabled: Boolean(res.data.collaborationEnabled),
-    maxUsers: Number(res.data.maxUsers) || 1,
-    maxDevices: Number(res.data.maxDevices) || 10,
-    updatedAt: res.data.updatedAt,
-  };
+  return normalizeCfAppPolicy(res.data, productId.toUpperCase());
 }
 
 export async function updateCfAppPolicy(session: CfSession, policy: Omit<CfAppPolicy, 'updatedAt'>): Promise<CfAppPolicy> {
   assertAuthSession(session);
-  const res = await cfFetch<CfAppPolicy>(
+  const res = await cfFetch<unknown>(
     session.workerUrl,
     `/admin/apps/${encodeURIComponent(policy.productId.toUpperCase())}/features`,
     {
@@ -190,23 +351,40 @@ export async function updateCfAppPolicy(session: CfSession, policy: Omit<CfAppPo
     session
   );
   if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  return res.data;
+  return normalizeCfAppPolicy(res.data, policy.productId.toUpperCase());
 }
 
 export async function fetchCfLicenses(session: CfSession, productId?: string): Promise<CfLicense[]> {
   assertAuthSession(session);
-  const qs = productId ? `?productId=${encodeURIComponent(productId.toUpperCase())}` : '';
-  const res = await cfFetch<{ licenses?: CfLicense[]; results?: CfLicense[] } | CfLicense[]>(
-    session.workerUrl,
-    `/admin/licenses${qs}`,
-    { method: 'GET' },
-    session
-  );
+  const params = new URLSearchParams();
+  if (productId && productId.trim()) params.set('productId', productId.trim().toUpperCase());
+  params.set('limit', '500');
+  const qs = `?${params.toString()}`;
+  const res = await cfFetch<unknown>(session.workerUrl, `/admin/licenses${qs}`, { method: 'GET' }, session);
   if (!res.ok) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  if (Array.isArray(res.data)) return res.data;
-  if (res.data && Array.isArray(res.data.licenses)) return res.data.licenses;
-  if (res.data && Array.isArray(res.data.results)) return res.data.results;
-  return [];
+  return unwrapArray(res.data, ['licenses', 'items', 'records', 'results']).map(normalizeCfLicense);
+}
+
+export async function fetchCfLicenseDetail(session: CfSession, licenseId: string): Promise<CfLicense> {
+  assertAuthSession(session);
+  const id = encodeURIComponent(licenseId);
+  const res = await cfFetch<unknown>(session.workerUrl, `/admin/licenses/${id}`, { method: 'GET' }, session);
+  if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
+  const wrapper = asRecord(res.data);
+  const core = wrapper.license || wrapper.item || wrapper.data || res.data;
+  const normalized = normalizeCfLicense(core);
+
+  if (Array.isArray(wrapper.devices) && (!normalized.devices || normalized.devices.length === 0)) {
+    normalized.devices = wrapper.devices.map(normalizeCfDevice);
+  }
+  if (wrapper.cloud && typeof wrapper.cloud === 'object') {
+    const c = asRecord(wrapper.cloud);
+    normalized.cloudEnabled = optBoolVal(c, 'enabled') ?? normalized.cloudEnabled;
+    normalized.cloudMaxBytes = optNumVal(c, 'maxBytes', 'max_bytes') ?? normalized.cloudMaxBytes;
+    normalized.cloudRequestsDay = optNumVal(c, 'requestsDay', 'requests_day') ?? normalized.cloudRequestsDay;
+  }
+  normalized.raw = wrapper;
+  return normalized;
 }
 
 export interface CreateCfLicenseResult {
@@ -246,19 +424,47 @@ export async function createCfLicense(
   return res.data;
 }
 
+export interface UpdateCfLicensePayload {
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  paymentReference?: string;
+  maxDevices?: number;
+  plan?: string;
+  licenseMode?: LicenseMode;
+  expiresAt?: string | null;
+  notes?: string;
+  status?: string;
+}
+
 export async function updateCfLicense(
   session: CfSession,
   licenseId: string,
-  payload: { customerName: string; customerEmail: string; paymentReference: string; maxDevices: number }
-): Promise<void> {
+  payload: UpdateCfLicensePayload
+): Promise<CfLicense | null> {
   assertAuthSession(session);
-  const res = await cfFetch(
+  const body: Record<string, unknown> = {};
+  if (payload.customerName !== undefined) body.customerName = payload.customerName;
+  if (payload.customerEmail !== undefined) body.customerEmail = payload.customerEmail;
+  if (payload.customerPhone !== undefined) body.customerPhone = payload.customerPhone;
+  if (payload.paymentReference !== undefined) body.paymentReference = payload.paymentReference;
+  if (payload.maxDevices !== undefined) body.maxDevices = payload.maxDevices;
+  if (payload.plan !== undefined) body.plan = payload.plan;
+  if (payload.licenseMode !== undefined) body.licenseMode = payload.licenseMode;
+  if (payload.expiresAt !== undefined) body.expiresAt = payload.expiresAt;
+  if (payload.notes !== undefined) body.notes = payload.notes;
+  if (payload.status !== undefined) body.status = payload.status;
+
+  const res = await cfFetch<unknown>(
     session.workerUrl,
     `/admin/licenses/${encodeURIComponent(licenseId)}`,
-    { method: 'PATCH', body: JSON.stringify(payload) },
+    { method: 'PATCH', body: JSON.stringify(body) },
     session
   );
   if (!res.ok) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
+  const wrapper = asRecord(res.data);
+  const core = wrapper.license || wrapper.item || wrapper.data || (wrapper.id ? wrapper : null);
+  return core ? normalizeCfLicense(core) : null;
 }
 
 export async function revokeCfLicense(session: CfSession, licenseId: string): Promise<void> {
@@ -272,19 +478,36 @@ export async function revokeCfLicense(session: CfSession, licenseId: string): Pr
   if (!res.ok) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
 }
 
+export async function reactivateCfLicense(session: CfSession, licenseId: string): Promise<void> {
+  assertAuthSession(session);
+  const res = await cfFetch(
+    session.workerUrl,
+    `/admin/licenses/${encodeURIComponent(licenseId)}/reactivate`,
+    { method: 'POST' },
+    session
+  );
+  if (res.ok) return;
+  if (res.status === 404 || res.status === 405) {
+    await updateCfLicense(session, licenseId, { status: 'active' });
+    return;
+  }
+  throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
+}
+
 export async function fetchCfLicenseCloud(session: CfSession, licenseId: string): Promise<CfCloudEntitlements> {
   assertAuthSession(session);
-  const res = await cfFetch<CfCloudEntitlements>(
+  const res = await cfFetch<Record<string, unknown>>(
     session.workerUrl,
     `/admin/licenses/${encodeURIComponent(licenseId)}/cloud`,
     { method: 'GET' },
     session
   );
   if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
+  const obj = asRecord(res.data.cloud || res.data);
   return {
-    enabled: Boolean(res.data.enabled),
-    maxBytes: Number(res.data.maxBytes) || 0,
-    requestsDay: Number(res.data.requestsDay) || 0,
+    enabled: optBoolVal(obj, 'enabled') ?? false,
+    maxBytes: optNumVal(obj, 'maxBytes', 'max_bytes') ?? 0,
+    requestsDay: optNumVal(obj, 'requestsDay', 'requests_day') ?? 0,
   };
 }
 
@@ -305,17 +528,9 @@ export async function updateCfLicenseCloud(
 
 export async function fetchCfTrials(session: CfSession): Promise<CfTrial[]> {
   assertAuthSession(session);
-  const res = await cfFetch<{ trials?: CfTrial[]; results?: CfTrial[] } | CfTrial[]>(
-    session.workerUrl,
-    '/admin/trials',
-    { method: 'GET' },
-    session
-  );
+  const res = await cfFetch<unknown>(session.workerUrl, '/admin/trials', { method: 'GET' }, session);
   if (!res.ok) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  if (Array.isArray(res.data)) return res.data;
-  if (res.data && Array.isArray(res.data.trials)) return res.data.trials;
-  if (res.data && Array.isArray(res.data.results)) return res.data.results;
-  return [];
+  return unwrapArray(res.data, ['trials', 'items', 'records', 'results']).map(normalizeCfTrial);
 }
 
 export async function fetchCfUsageAndQuotas(session: CfSession): Promise<{ usage: unknown; quotas: unknown }> {

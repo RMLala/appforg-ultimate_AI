@@ -378,7 +378,7 @@ export interface BlueprintSpec {
   problem: string;
   offerTier: 'Standard' | 'Pro' | 'Premium / Entreprise' | 'Sur mesure';
   languages: string[];
-  // 2. Plateformes, stockage & règles AppForge V3
+  // 2. Plateformes, stockage & règles AppForge V3.1
   platforms: string[];
   storageMode: string;
   licenseMode: 'none' | 'trial_auto' | 'individual' | 'collaborative' | 'owner_master';
@@ -386,6 +386,8 @@ export interface BlueprintSpec {
   r2Attachments: boolean;
   maxUsers: number;
   maxDevices: number;
+  includeV31MandatoryGate: boolean;
+  includeAndroidCiStack: boolean;
   // 3. Modules & règles métier
   modules: string[];
   customModules: string[];
@@ -402,8 +404,10 @@ export interface BlueprintSpec {
   density: 'confortable' | 'compacte';
   motionLevel: 'sobres' | 'dynamiques' | 'minimales';
   premiumFeatures: string[];
-  // 5. Qualité, sécurité, délais & budget
+  // 5. Qualité, sécurité, IA client, guide, délais & budget
   authMode: string;
+  aiClientKeyMode: 'proxy_plus_client_key' | 'proxy_only' | 'none';
+  includeUserGuide: boolean;
   securityRules: string[];
   acceptanceCriteria: string;
   targetDeadline: string;
@@ -476,18 +480,36 @@ export interface CfApp {
   status: string;
   description?: string;
   createdAt?: string;
+  updatedAt?: string;
   cloudEnabled?: boolean;
   workspaceEnabled?: boolean;
   collaborationEnabled?: boolean;
   maxUsers?: number;
   maxDevices?: number;
+  policy?: CfAppPolicy;
+  raw?: Record<string, unknown>;
+}
+
+export interface CfDevice {
+  id?: string;
+  deviceId?: string;
+  label?: string;
+  deviceName?: string;
+  platform?: string;
+  appVersion?: string;
+  activatedAt?: string;
+  lastSeenAt?: string;
+  ip?: string;
+  [k: string]: unknown;
 }
 
 export interface CfLicense {
   id: string;
   productId: string;
+  codePrefix?: string;
   customerName: string;
   customerEmail?: string;
+  customerPhone?: string;
   status: string;
   plan: string;
   licenseMode: LicenseMode;
@@ -495,7 +517,15 @@ export interface CfLicense {
   expiresAt?: string | null;
   paymentReference?: string;
   createdAt?: string;
+  updatedAt?: string;
   activations?: number;
+  devices?: CfDevice[];
+  cloudEnabled?: boolean;
+  cloudMaxBytes?: number;
+  cloudRequestsDay?: number;
+  revokeReason?: string;
+  notes?: string;
+  raw?: Record<string, unknown>;
 }
 
 export interface CfCloudEntitlements {
@@ -507,6 +537,7 @@ export interface CfCloudEntitlements {
 export interface CfTrial {
   productId: string;
   installationHash?: string;
+  deviceName?: string;
   startedAt?: string;
   expiresAt?: string;
   status?: string;

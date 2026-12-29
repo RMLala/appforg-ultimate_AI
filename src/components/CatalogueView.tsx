@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Cloud, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   can,
   formatMoney,
@@ -14,6 +14,7 @@ export function CatalogueView({
   member,
   onCreate,
   onUpdate,
+  onOpenCloudflareSync,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
@@ -54,6 +55,7 @@ export function CatalogueView({
       status: 'actif' | 'inactif';
     }>
   ) => Promise<boolean>;
+  onOpenCloudflareSync?: () => void;
 }) {
   const canWrite = can(member.role, 'catalogue', 'w');
   const cur = state.config.currency || 'Ar';
@@ -62,7 +64,14 @@ export function CatalogueView({
   const [statusFilter, setStatusFilter] = useState('tous');
   const [policyFilter, setPolicyFilter] = useState<'tous' | 'cloud' | 'collab' | 'solo'>('tous');
   const [sortBy, setSortBy] = useState<'name' | 'price_desc' | 'price_asc' | 'licenses_desc'>('name');
+  const [showFilters, setShowFilters] = useState(false);
   const [modal, setModal] = useState<{ open: boolean; editing: ProductRecord | null }>({ open: false, editing: null });
+
+  const activeFilterCount =
+    (typeFilter !== 'tous' ? 1 : 0) +
+    (policyFilter !== 'tous' ? 1 : 0) +
+    (statusFilter !== 'tous' ? 1 : 0) +
+    (sortBy !== 'name' ? 1 : 0);
 
   const activeLicenseCount = (productId: string) =>
     state.licenses.filter((l) => l.productId === productId && l.status === 'active').length;
@@ -88,38 +97,59 @@ export function CatalogueView({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-2">
-          <SearchBar value={q} onChange={setQ} placeholder="Nom, Product ID, type, version…" />
-          <Select aria-label="Type produit" className="w-auto" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+      <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1 sm:max-w-md">
+            <SearchBar value={q} onChange={setQ} placeholder="Nom, Product ID, type, version…" className="min-w-0 flex-1" />
+            <Button
+              size="sm"
+              variant={showFilters || activeFilterCount > 0 ? 'primary' : 'secondary'}
+              className="shrink-0 whitespace-nowrap sm:hidden"
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filtres{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+            <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">{filtered.length} produit(s)</span>
+            <div className="flex flex-wrap items-center gap-2">
+              {onOpenCloudflareSync && (
+                <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={onOpenCloudflareSync} title="Synchroniser les applications depuis Cloudflare D1">
+                  <Cloud className="h-3.5 w-3.5" /> <span>Apps D1</span>
+                </Button>
+              )}
+              {canWrite && (
+                <Button variant="primary" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setModal({ open: true, editing: null })}>
+                  <Plus className="h-3.5 w-3.5" /> Application / Produit
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className={`${showFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
+          <Select aria-label="Type produit" className="h-8 text-xs sm:w-auto" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
             <option value="tous">Tous types</option>
             {PRODUCT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </Select>
-          <Select aria-label="Politique V3" className="w-auto" value={policyFilter} onChange={(e) => setPolicyFilter(e.target.value as typeof policyFilter)}>
+          <Select aria-label="Politique V3" className="h-8 text-xs sm:w-auto" value={policyFilter} onChange={(e) => setPolicyFilter(e.target.value as typeof policyFilter)}>
             <option value="tous">Toute politique V3</option>
             <option value="cloud">Cloud activé</option>
             <option value="collab">Collaboratif</option>
             <option value="solo">Mono-utilisateur</option>
           </Select>
-          <Select aria-label="Statut produit" className="w-auto" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <Select aria-label="Statut produit" className="h-8 text-xs sm:w-auto" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="tous">Tous statuts</option>
             <option value="actif">Actif</option>
             <option value="inactif">Inactif</option>
           </Select>
-          <Select aria-label="Tri catalogue" className="w-auto" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
+          <Select aria-label="Tri catalogue" className="h-8 text-xs sm:w-auto" value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)}>
             <option value="name">Tri : Nom A→Z</option>
             <option value="price_desc">Tri : Prix décroissant</option>
             <option value="price_asc">Tri : Prix croissant</option>
             <option value="licenses_desc">Tri : Licences actives</option>
           </Select>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">{filtered.length} produit(s)</span>
-          {canWrite && (
-            <Button variant="primary" size="sm" onClick={() => setModal({ open: true, editing: null })}>
-              <Plus className="h-3.5 w-3.5" /> Application / Produit
-            </Button>
-          )}
         </div>
       </div>
 

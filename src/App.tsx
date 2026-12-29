@@ -2,19 +2,21 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   BarChart3,
+  BookOpen,
   Boxes,
   FolderKanban,
   HardDrive,
   KeyRound,
   LayoutDashboard,
-  LogOut,
   Menu,
   Moon,
   Palette,
   ReceiptText,
   RefreshCw,
   ScrollText,
+  Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   Users,
@@ -35,8 +37,18 @@ import {
   loadLocalAppearance,
   saveLocalAppearance,
 } from './lib/appearance';
-import { exportBackupToLocalAndDownloads, getAutoBackupEnabled, saveLocalBrowserBackup } from './lib/backup';
-import { auth, googleProvider, testConnection } from './lib/firebase';
+import {
+  formatRemainingTime,
+  verifyActivationAtLaunch,
+  type V31ActivationState,
+} from './lib/activation';
+import {
+  exportBackupToLocalAndDownloads,
+  getAutoBackupEnabled,
+  saveLocalBrowserBackup,
+} from './lib/backup';
+import { auth, googleProvider } from './lib/firebase';
+import type { SharePayload } from './lib/share';
 import {
   addInvite,
   advanceProject,
@@ -56,18 +68,22 @@ import {
   createQuote,
   deleteBlueprint,
   duplicateQuote,
-  importBackupToFirestore,
+  importBackupToWorkspace,
   loadUserAppearance,
   loadWorkspace,
   moveLead,
   rejectPayment,
   removeInvite,
-  resolveCurrentMember,
+  resetLocalWorkspaceData,
+  resolveActiveLocalMember,
   saveCompanyConfig,
   saveUserAppearance,
   seedDemoWorkspace,
+  setActiveLocalMemberUid,
   setOrderStatus,
   setQuoteStatus,
+  syncCfLicensesToLocal,
+  syncCfProductsToCatalogue,
   updateBlueprint,
   updateClient,
   updateDraftQuote,
@@ -88,22 +104,28 @@ import type {
   UserAppearancePref,
   WorkspaceState,
 } from './types';
+import { ActivationScreen } from './components/ActivationScreen';
 import { AdminView } from './components/AdminView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { AppearanceModal } from './components/AppearancePanel';
 import { AuditView } from './components/AuditView';
 import { BlueprintView } from './components/BlueprintView';
 import { CatalogueView } from './components/CatalogueView';
+import { CommandPalette } from './components/CommandPalette';
 import { CrmView } from './components/CrmView';
 import { DashboardView } from './components/DashboardView';
+import { GuideView } from './components/GuideView';
 import { LicensesView } from './components/LicensesView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { OperationsView } from './components/OperationsView';
 import { PrintModal, type PrintPayload } from './components/PrintModal';
 import { ProjectsView } from './components/ProjectsView';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { QuoteModal } from './components/QuoteModal';
 import { ReportingView } from './components/ReportingView';
 import { SalesView } from './components/SalesView';
-import { AppErrorBoundary, Button, ConfirmModal, SkeletonRows, ToastContainer, type ToastMessage } from './components/ui';
+import { ShareModal } from './components/ShareModal';
+import { AppErrorBoundary, Button, SkeletonRows, ToastContainer, type ToastMessage } from './components/ui';
 
 interface NavItem {
   id: RouteId;
@@ -143,6 +165,7 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
     items: [
       { id: 'admin', label: 'Paramètres & Sauvegardes', category: 'Gouvernance', res: 'admin', icon: Settings },
       { id: 'journal', label: 'Journal d’audit', category: 'Gouvernance', res: 'journal', icon: ScrollText },
+      { id: 'guide', label: 'Guide utilisateur', category: 'Gouvernance', res: 'guide', icon: BookOpen },
     ],
   },
 ];
@@ -171,20 +194,7 @@ const EMPTY_STATE: WorkspaceState = {
 
 function friendlyErrorMessage(err: unknown): string {
   if (err instanceof DomainError) return err.message;
-  if (err instanceof Error) {
-    try {
-      const parsed = JSON.parse(err.message);
-      if (parsed && typeof parsed.error === 'string') {
-        if (parsed.error.toLowerCase().includes('permission') || parsed.error.toLowerCase().includes('insufficient')) {
-          return 'Accès refusé par les règles de sécurité de la base de données.';
-        }
-        return parsed.error;
-      }
-    } catch {
-      // plain Error
-    }
-    return err.message;
-  }
+  if (err instanceof Error) return err.message;
   return 'Une erreur inattendue est survenue.';
 }
 
@@ -197,18 +207,24 @@ export default function App() {
   const dark = appearance.themeMode === 'dark';
   const [appearanceOpen, setAppearanceOpen] = useState(false);
 
-  const [authReady, setAuthReady] = useState(false);
-  const [user, setUser] = useState<User | null>(null);
-  const [member, setMember] = useState<MemberRecord | null>(null);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState('');
+  // AppForge V3.1 Mandatory Launch Activation Gate (no free unactivated offline mode)
+  const [activationChecked, setActivationChecked] = useState(false);
+  const [activation, setActivation] = useState<V31ActivationState | null>(null);
+  const [activationReason, setActivationReason] = useState('');
+  const [forceActivationModal, setForceActivationModal] = useState(false);
 
+  // Firebase Auth strictly dedicated to Assistant IA & optional AI history
+  const [aiUser, setAiUser] = useState<User | null>(null);
+  const [aiAuthBusy, setAiAuthBusy] = useState(false);
+
+  // Local-first Workspace operator & state
+  const [member, setMember] = useState<MemberRecord>(() => resolveActiveLocalMember());
   const [state, setState] = useState<WorkspaceState>(EMPTY_STATE);
   const [loadingData, setLoadingData] = useState(false);
   const [route, setRoute] = useState<RouteId>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // AppForge V3 Cloudflare credentials live STRICTLY in React memory (never persisted!)
+  // AppForge V3 Cloudflare Admin credentials live STRICTLY in React memory (never persisted in plaintext!)
   const [cfSession, setCfSession] = useState<CfSession>({
     mode: 'bearer',
     bearerToken: '',
@@ -232,8 +248,9 @@ export default function App() {
   const [blueprintPreset, setBlueprintPreset] = useState<{ leadId?: string; clientId?: string }>({});
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [aiInitialPrompt, setAiInitialPrompt] = useState('');
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [printPayload, setPrintPayload] = useState<PrintPayload>(null);
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [sharePayload, setSharePayload] = useState<SharePayload | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const notify = useCallback((text: string, kind: 'ok' | 'err' | 'info' = 'ok') => {
@@ -257,19 +274,65 @@ export default function App() {
   const handleAppearanceChange = useCallback(
     (next: UserAppearancePref) => {
       setAppearance(next);
-      if (member && member.active) {
-        void saveUserAppearance(member.uid, next).catch(() => {
-          // Non-blocking background sync
-        });
-      }
+      void saveUserAppearance(aiUser?.uid || member.uid, next).catch(() => {
+        // Non-blocking background sync
+      });
     },
-    [member]
+    [aiUser?.uid, member.uid]
   );
 
-  // Connectivity probe once on mount
+  // Ctrl+K / Cmd+K global search shortcut
   useEffect(() => {
-    void testConnection();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Firebase Auth listener strictly for Assistant IA
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      setAiUser(fbUser);
+      if (fbUser) {
+        void loadUserAppearance(fbUser.uid)
+          .then((remotePref) => {
+            if (remotePref) setAppearance(remotePref);
+          })
+          .catch(() => {
+            // Keep local appearance
+          });
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  const handleSignInAi = useCallback(async () => {
+    setAiAuthBusy(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+      notify('Compte Google connecté pour l’Assistant IA.', 'ok');
+    } catch (err) {
+      notify(friendlyErrorMessage(err), 'err');
+    } finally {
+      setAiAuthBusy(false);
+    }
+  }, [notify]);
+
+  const handleSignOutAi = useCallback(async () => {
+    setAiAuthBusy(true);
+    try {
+      await signOut(auth);
+      notify('Session Assistant IA déconnectée.', 'info');
+    } catch (err) {
+      notify(friendlyErrorMessage(err), 'err');
+    } finally {
+      setAiAuthBusy(false);
+    }
+  }, [notify]);
 
   const refresh = useCallback(
     async (activeMember?: MemberRecord | null) => {
@@ -287,9 +350,10 @@ export default function App() {
         }
         setCfSession((prev) => ({
           ...prev,
-          workerUrl: prev.workerUrl && prev.workerUrl !== DEFAULT_WORKER_URL
-            ? prev.workerUrl
-            : next.config.workerUrl || DEFAULT_WORKER_URL,
+          workerUrl:
+            prev.workerUrl && prev.workerUrl !== DEFAULT_WORKER_URL
+              ? prev.workerUrl
+              : next.config.workerUrl || DEFAULT_WORKER_URL,
         }));
       } catch (err) {
         notify(friendlyErrorMessage(err), 'err');
@@ -300,70 +364,61 @@ export default function App() {
     [member, notify]
   );
 
-  // Auth listener
+  // Mandatory V3.1 Activation Verification on launch and when coming back online
+  const revalidateActivation = useCallback(async () => {
+    const workerUrl = state.config.workerUrl || cfSession.workerUrl || DEFAULT_WORKER_URL;
+    const res = await verifyActivationAtLaunch(workerUrl);
+    if (res.valid && res.state) {
+      setActivation(res.state);
+      setActivationReason('');
+    } else {
+      setActivation(null);
+      setActivationReason(res.reason || 'Activation AppForge V3.1 requise.');
+    }
+    setActivationChecked(true);
+  }, [cfSession.workerUrl, state.config.workerUrl]);
+
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      setUser(fbUser);
-      setAuthError('');
-      if (!fbUser) {
-        setMember(null);
-        setState(EMPTY_STATE);
-        // Clear any in-memory Cloudflare admin tokens on sign-out
-        setCfSession((prev) => ({ ...prev, mode: 'bearer', bearerToken: '', ownerToken: '', installationId: '' }));
-        setAuthReady(true);
-        return;
-      }
-      try {
-        const resolved = await resolveCurrentMember(fbUser);
-        setMember(resolved);
-        if (resolved && resolved.active) {
-          const firstPermitted = NAV_ITEMS.find((n) => can(resolved.role, n.res, 'r'))?.id || 'dashboard';
-          setRoute((curr) => {
-            const currItem = NAV_ITEMS.find((n) => n.id === curr);
-            return currItem && can(resolved.role, currItem.res, 'r') ? curr : firstPermitted;
-          });
-          void loadUserAppearance(resolved.uid)
-            .then((remotePref) => {
-              if (remotePref) setAppearance(remotePref);
-            })
-            .catch(() => {
-              // Keep local appearance on network hiccup
-            });
-          await refresh(resolved);
-        } else {
-          setState(EMPTY_STATE);
-        }
-      } catch (err) {
-        setAuthError(friendlyErrorMessage(err));
-        setMember(null);
-      } finally {
-        setAuthReady(true);
-      }
+    void revalidateActivation();
+    const onOnline = () => {
+      void revalidateActivation();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [revalidateActivation]);
+
+  // Load local workspace whenever activated or active operator changes
+  useEffect(() => {
+    if (!activation?.active) return;
+    const resolved = resolveActiveLocalMember();
+    setMember(resolved);
+    const firstPermitted = NAV_ITEMS.find((n) => can(resolved.role, n.res, 'r'))?.id || 'dashboard';
+    setRoute((curr) => {
+      const currItem = NAV_ITEMS.find((n) => n.id === curr);
+      return currItem && can(resolved.role, currItem.res, 'r') ? curr : firstPermitted;
     });
-    return () => unsub();
+    void refresh(resolved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [activation?.active, activation?.installationId]);
 
-  const handleSignIn = async () => {
-    setAuthBusy(true);
-    setAuthError('');
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      setAuthError(friendlyErrorMessage(err));
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleSignOut = async () => {
-    setConfirmSignOut(false);
-    try {
-      await signOut(auth);
-    } catch (err) {
-      notify(friendlyErrorMessage(err), 'err');
-    }
-  };
+  const handleSwitchMember = useCallback(
+    async (memberUid: string) => {
+      try {
+        const nextMember = setActiveLocalMemberUid(memberUid);
+        setMember(nextMember);
+        const firstPermitted = NAV_ITEMS.find((n) => can(nextMember.role, n.res, 'r'))?.id || 'dashboard';
+        setRoute((curr) => {
+          const currItem = NAV_ITEMS.find((n) => n.id === curr);
+          return currItem && can(nextMember.role, currItem.res, 'r') ? curr : firstPermitted;
+        });
+        await refresh(nextMember);
+        notify(`Profil opérateur actif : ${nextMember.name} (${nextMember.role}).`, 'info');
+      } catch (err) {
+        notify(friendlyErrorMessage(err), 'err');
+      }
+    },
+    [notify, refresh]
+  );
 
   const runAction = useCallback(
     async (fn: () => Promise<void>, successMsg?: string): Promise<boolean> => {
@@ -382,100 +437,51 @@ export default function App() {
 
   const visibleGroups = useMemo(
     () =>
-      member
-        ? NAV_GROUPS.map((g) => ({
-            category: g.category,
-            items: g.items.filter((n) => can(member.role, n.res, 'r')),
-          })).filter((g) => g.items.length > 0)
-        : [],
-    [member]
+      NAV_GROUPS.map((g) => ({
+        category: g.category,
+        items: g.items.filter((n) => can(member.role, n.res, 'r')),
+      })).filter((g) => g.items.length > 0),
+    [member.role]
   );
   const visibleNav = useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
   const currentNav = visibleNav.find((n) => n.id === route) || visibleNav[0];
   const mobileQuickNav = visibleNav.slice(0, 4);
 
-  // Loading gate
-  if (!authReady) {
+  // V3.1 Launch Verification Splash
+  if (!activationChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-        <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="mb-4 text-sm font-semibold text-slate-900 dark:text-slate-100">AppForge Studio Business Ultimate</div>
+      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
+        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="text-sm font-semibold">Vérification licence AppForge V3.1…</div>
+            <span className="rounded bg-blue-950 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">{APP_VERSION}</span>
+          </div>
           <SkeletonRows rows={3} />
         </div>
       </div>
     );
   }
 
-  // Signed-out screen
-  if (!user) {
+  // Mandatory V3.1 Activation Screen (no free unactivated offline mode)
+  if (!activation || !activation.active || forceActivationModal) {
     return (
       <AppErrorBoundary>
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="accent-bg flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-sm font-bold text-white">
-                  AF
-                </div>
-                <div>
-                  <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                    AppForge Studio Business Ultimate
-                  </h1>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">CRM, facturation & licences V3</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => handleAppearanceChange({ ...appearance, themeMode: dark ? 'light' : 'dark' })}
-                aria-label="Basculer le thème"
-                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </button>
-            </div>
-
-            <p className="mt-6 text-sm text-slate-600 dark:text-slate-300">
-              Connectez-vous avec votre compte Google vérifié pour accéder à l’espace de gestion commerciale et à l’administration des licences Cloudflare V3.
-            </p>
-
-            {authError && (
-              <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
-                {authError}
-              </div>
-            )}
-
-            <div className="mt-6">
-              <Button variant="primary" className="w-full py-2.5" disabled={authBusy} onClick={() => void handleSignIn()}>
-                {authBusy ? 'Connexion en cours…' : 'Se connecter avec Google'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </AppErrorBoundary>
-    );
-  }
-
-  // Unauthorized or deactivated account screen
-  if (!member || !member.active) {
-    return (
-      <AppErrorBoundary>
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-8 dark:border-slate-800 dark:bg-slate-900">
-            <h1 className="text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {member && !member.active ? 'Compte désactivé' : 'En attente d’autorisation'}
-            </h1>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              {member && !member.active
-                ? 'Votre accès a été suspendu par un administrateur. Contactez la direction pour réactiver votre compte.'
-                : `L’adresse ${user.email || 'connectée'} n’est pas encore invitée dans cet espace. Demandez à l’administrateur de l’ajouter dans l’onglet Équipe & invitations.`}
-            </p>
-            <div className="mt-6 flex justify-end">
-              <Button variant="secondary" onClick={() => void handleSignOut()}>
-                <LogOut className="h-4 w-4" /> Se déconnecter
-              </Button>
-            </div>
-          </div>
-        </div>
+        <ActivationScreen
+          workerUrl={state.config.workerUrl || cfSession.workerUrl || DEFAULT_WORKER_URL}
+          reason={activationReason}
+          onActivated={(nextAct) => {
+            setActivation(nextAct);
+            setActivationReason('');
+            setForceActivationModal(false);
+            notify(
+              nextAct.kind === 'trial'
+                ? 'Essai officiel 7 jours activé via Cloudflare V3.1.'
+                : `Licence ${nextAct.plan} activée (${nextAct.licenseMode}).`,
+              'ok'
+            );
+          }}
+        />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </AppErrorBoundary>
     );
   }
@@ -499,7 +505,7 @@ export default function App() {
                 {state.config.name || 'AppForge Studio Business Ultimate'}
               </div>
               <div className="flex items-center gap-1.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Business Ultimate · V3</span>
+                <span>Business Ultimate · V3.1</span>
                 <span className="rounded bg-blue-100 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-blue-700 dark:bg-blue-950 dark:text-blue-300">
                   {APP_VERSION}
                 </span>
@@ -536,12 +542,32 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="border-t border-slate-200 p-4 dark:border-slate-800">
-            <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">{member.name}</div>
-            <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">{member.role}</div>
-            <div className="mt-3 flex items-center gap-1.5">
-              <Button size="sm" variant="secondary" className="flex-1" onClick={() => setConfirmSignOut(true)}>
-                <LogOut className="h-3.5 w-3.5" /> Quitter
+          <div className="border-t border-slate-200 p-4 dark:border-slate-800 space-y-2.5">
+            <div className="rounded-lg bg-slate-50 px-2.5 py-2 text-[11px] dark:bg-slate-800/70">
+              <div className="flex items-center justify-between gap-1 font-medium text-emerald-700 dark:text-emerald-400">
+                <span className="inline-flex items-center gap-1 truncate">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  {activation.kind === 'trial' ? 'Essai 7j actif' : `Licence ${activation.plan}`}
+                </span>
+                {activation.ownerMaster && (
+                  <span className="rounded bg-amber-100 px-1 py-0.2 font-mono text-[9px] text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                    OWNER
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 truncate text-[10px] text-slate-500 dark:text-slate-400">
+                {formatRemainingTime(activation.expiresAt)}
+              </div>
+            </div>
+
+            <div>
+              <div className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">{member.name}</div>
+              <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">{member.role} · Stockage local</div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant="secondary" className="flex-1" onClick={() => setForceActivationModal(true)}>
+                <KeyRound className="h-3.5 w-3.5" /> Licence V3.1
               </Button>
               <button
                 type="button"
@@ -611,12 +637,19 @@ export default function App() {
                   </div>
                 ))}
               </nav>
-              <div className="border-t border-slate-200 p-4 dark:border-slate-800">
-                <div className="text-xs font-medium">{member.name}</div>
-                <div className="text-[11px] text-slate-500">{member.role}</div>
-                <div className="mt-3 flex gap-2">
-                  <Button size="sm" variant="secondary" className="flex-1" onClick={() => setConfirmSignOut(true)}>
-                    <LogOut className="h-3.5 w-3.5" /> Quitter
+              <div className="border-t border-slate-200 p-4 dark:border-slate-800 space-y-2.5">
+                <div className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] dark:bg-slate-800/70">
+                  <div className="font-medium text-emerald-700 dark:text-emerald-400">
+                    {activation.kind === 'trial' ? 'Essai 7j actif' : `Licence ${activation.plan}`} · {formatRemainingTime(activation.expiresAt)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-medium">{member.name}</div>
+                  <div className="text-[11px] text-slate-500">{member.role} · Stockage local</div>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="secondary" className="flex-1" onClick={() => setForceActivationModal(true)}>
+                    <KeyRound className="h-3.5 w-3.5" /> Licence
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setAppearanceOpen(true)}>
                     <Palette className="h-3.5 w-3.5" />
@@ -636,8 +669,10 @@ export default function App() {
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
-            <div className="flex min-w-0 items-center gap-3">
+          <OfflineIndicator />
+
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur lg:h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+            <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -652,24 +687,36 @@ export default function App() {
                     {currentNav.category}
                   </div>
                 )}
-                <h1 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h1 className="truncate text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
                   {currentNav?.label || 'AppForge Studio Business Ultimate'}
                 </h1>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <Button
+                size="sm"
+                variant="secondary"
+                title="Recherche globale (Ctrl+K)"
+                onClick={() => setCommandPaletteOpen(true)}
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">Rechercher</span>
+              </Button>
+              <PWAInstallButton compact />
               {can(member.role, 'admin', 'r') && (
                 <Button
                   size="sm"
                   variant="secondary"
-                  title="Sauvegarder localement et exporter vers Download/Backup"
+                  title="Sauvegarder localement et exporter vers Download/backup"
                   onClick={async () => {
                     try {
                       const res = await exportBackupToLocalAndDownloads(state);
                       notify(
-                        res.delivery === 'directory'
-                          ? `Sauvegarde locale + enregistrée dans le dossier « ${res.folderName} ».`
-                          : `Sauvegarde locale + téléchargée (Backup-${res.snapshot.filename}) dans Téléchargements.`,
+                        res.delivery === 'capacitor'
+                          ? `Sauvegarde locale + enregistrée dans ${res.folderName}/${res.snapshot.filename}.`
+                          : res.delivery === 'directory'
+                            ? `Sauvegarde locale + enregistrée dans le dossier « ${res.folderName} ».`
+                            : `Sauvegarde locale + téléchargée (Backup-${res.snapshot.filename}) dans Téléchargements.`,
                         'ok'
                       );
                     } catch (err) {
@@ -686,6 +733,7 @@ export default function App() {
                 variant="secondary"
                 title="Personnaliser le thème, la couleur et la police"
                 onClick={() => setAppearanceOpen(true)}
+                className="hidden sm:inline-flex"
               >
                 <Palette className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Apparence</span>
@@ -739,11 +787,15 @@ export default function App() {
                     setBlueprintPreset(preset);
                     setRoute('conception');
                   }}
+                  onShareClient={(client) => setSharePayload({ kind: 'client', item: client })}
                 />
               ) : currentNav?.id === 'conception' ? (
                 <BlueprintView
                   state={state}
                   member={member}
+                  aiUser={aiUser}
+                  aiAuthBusy={aiAuthBusy}
+                  onSignInAi={handleSignInAi}
                   initialLeadId={blueprintPreset.leadId}
                   initialClientId={blueprintPreset.clientId}
                   onClearPreset={() => setBlueprintPreset({})}
@@ -816,6 +868,7 @@ export default function App() {
                     }
                   }}
                   onPrintBlueprint={(item) => setPrintPayload({ kind: 'blueprint', item })}
+                  onShareBlueprint={(item) => setSharePayload({ kind: 'blueprint', item })}
                   onOpenAssistant={(prompt) => {
                     setAiInitialPrompt(prompt);
                     setAiDrawerOpen(true);
@@ -832,6 +885,7 @@ export default function App() {
                     }, 'Produit ajouté au catalogue.')
                   }
                   onUpdate={(id, d) => runAction(() => updateProduct(member, id, d), 'Produit mis à jour.')}
+                  onOpenCloudflareSync={() => navigate('licences')}
                 />
               ) : currentNav?.id === 'ventes' ? (
                 <SalesView
@@ -859,6 +913,7 @@ export default function App() {
                   }}
                   onRejectPayment={(id, reason) => runAction(() => rejectPayment(member, state, id, reason), 'Paiement rejeté.')}
                   onPrint={(payload) => setPrintPayload(payload)}
+                  onShare={(payload) => setSharePayload(payload)}
                 />
               ) : currentNav?.id === 'projets' ? (
                 <ProjectsView
@@ -895,7 +950,18 @@ export default function App() {
                   onUpdateLocalLicense={(id, patch, comment) =>
                     runAction(() => updateLicenseRecord(member, state, id, patch, comment), 'Licence mise à jour.')
                   }
+                  onSyncCfLicensesToLocal={async (cfLics, cfApps) => {
+                    const summary = await syncCfLicensesToLocal(member, cfLics, cfApps);
+                    await refresh();
+                    return summary;
+                  }}
+                  onSyncCfAppsToCatalogue={async (cfApps) => {
+                    const summary = await syncCfProductsToCatalogue(member, cfApps);
+                    await refresh();
+                    return summary;
+                  }}
                   onPrintLicense={(item) => setPrintPayload({ kind: 'license', item })}
+                  onShareLicense={(item) => setSharePayload({ kind: 'license', item })}
                   onOpenAssistant={(prompt) => {
                     setAiInitialPrompt(prompt);
                     setAiDrawerOpen(true);
@@ -915,26 +981,43 @@ export default function App() {
                 <AdminView
                   state={state}
                   member={member}
+                  aiUser={aiUser}
+                  aiAuthBusy={aiAuthBusy}
+                  onSignInAi={handleSignInAi}
+                  onSignOutAi={handleSignOutAi}
+                  activation={activation}
+                  onRevalidateActivation={revalidateActivation}
+                  onChangeLicenseKey={() => setForceActivationModal(true)}
                   appearance={appearance}
                   onChangeAppearance={handleAppearanceChange}
                   onSaveConfig={(next: CompanyConfig) => runAction(() => saveCompanyConfig(member, next), 'Paramètres enregistrés.')}
-                  onAddInvite={(d: { email: string; name: string; role: Role }) => runAction(() => addInvite(member, d), 'Invitation ajoutée.')}
+                  onAddInvite={(d: { email: string; name: string; role: Role }) => runAction(() => addInvite(member, d), 'Profil opérateur ajouté.')}
                   onRemoveInvite={async (email) => {
                     await runAction(() => removeInvite(member, email), 'Invitation retirée.');
                   }}
                   onUpdateMember={(target, patch) => runAction(() => updateMemberRole(member, target, patch), 'Profil membre mis à jour.')}
+                  onSwitchMember={handleSwitchMember}
                   onImportBackup={(backup: ValidatedBackup) =>
                     runAction(async () => {
-                      await importBackupToFirestore(member, backup);
+                      await importBackupToWorkspace(member, backup);
                     }, 'Sauvegarde importée.')
                   }
                   onSeedDemo={async () => {
                     await runAction(() => seedDemoWorkspace(member, state), 'Données [Démo] chargées.');
                   }}
+                  onResetWorkspace={async () => {
+                    await runAction(async () => {
+                      await resetLocalWorkspaceData(member);
+                      const freshAdmin = resolveActiveLocalMember();
+                      setMember(freshAdmin);
+                    }, 'Espace local réinitialisé.');
+                  }}
                   notify={notify}
                 />
               ) : currentNav?.id === 'journal' ? (
                 <AuditView state={state} />
+              ) : currentNav?.id === 'guide' ? (
+                <GuideView member={member} onNavigate={navigate} />
               ) : null}
             </div>
           </main>
@@ -979,6 +1062,8 @@ export default function App() {
             state={state}
             editing={quoteModal.editing}
             defaultClientId={quoteModal.defaultClientId}
+            defaultBlueprintId={quoteModal.fromBlueprintId}
+            defaultIncludeAnnex={Boolean(quoteModal.fromBlueprintId)}
             presetLines={quoteModal.presetLines}
             presetNotes={quoteModal.presetNotes}
             onClose={() => setQuoteModal({ open: false, editing: null })}
@@ -988,8 +1073,11 @@ export default function App() {
               }
               try {
                 const newQuoteId = await createQuote(member, state, data);
-                if (quoteModal.fromBlueprintId) {
-                  await updateBlueprint(member, quoteModal.fromBlueprintId, { status: 'devis créé', quoteId: newQuoteId });
+                if (data.blueprintId || quoteModal.fromBlueprintId) {
+                  await updateBlueprint(member, (data.blueprintId || quoteModal.fromBlueprintId)!, {
+                    status: 'devis créé',
+                    quoteId: newQuoteId,
+                  });
                 }
                 notify('Devis créé.', 'ok');
                 await refresh();
@@ -1004,7 +1092,11 @@ export default function App() {
 
         <AiAssistantDrawer
           open={aiDrawerOpen}
-          memberUid={member.uid}
+          memberUid={aiUser?.uid || member.uid}
+          aiUser={aiUser}
+          aiAuthBusy={aiAuthBusy}
+          onSignInAi={handleSignInAi}
+          onSignOutAi={handleSignOutAi}
           state={state}
           initialPrompt={aiInitialPrompt}
           onClearInitialPrompt={() => setAiInitialPrompt('')}
@@ -1019,16 +1111,21 @@ export default function App() {
           onClose={() => setAppearanceOpen(false)}
         />
 
-        <PrintModal payload={printPayload} state={state} onClose={() => setPrintPayload(null)} />
-
-        <ConfirmModal
-          open={confirmSignOut}
-          title="Se déconnecter ?"
-          message="Votre session Google sera fermée et les jetons d’administration Cloudflare en mémoire seront effacés."
-          confirmLabel="Se déconnecter"
-          onCancel={() => setConfirmSignOut(false)}
-          onConfirm={() => void handleSignOut()}
+        <CommandPalette
+          open={commandPaletteOpen}
+          state={state}
+          onClose={() => setCommandPaletteOpen(false)}
+          onNavigate={navigate}
         />
+
+        <PrintModal
+          payload={printPayload}
+          state={state}
+          onClose={() => setPrintPayload(null)}
+          onShare={(payload) => setSharePayload(payload)}
+        />
+
+        <ShareModal payload={sharePayload} state={state} onClose={() => setSharePayload(null)} />
 
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </div>

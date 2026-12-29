@@ -1,20 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cloud,
   Copy,
   Download,
+  Eye,
   Fingerprint,
   KeyRound,
+  Laptop,
   Lock,
   Mail,
   MessageSquare,
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Share2,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unlock,
@@ -50,11 +56,14 @@ import {
   fetchCfAppPolicy,
   fetchCfApps,
   fetchCfLicenseCloud,
+  fetchCfLicenseDetail,
   fetchCfLicenses,
   fetchCfTrials,
   fetchCfUsageAndQuotas,
+  reactivateCfLicense,
   revokeCfLicense,
   updateCfAppPolicy,
+  updateCfLicense,
   updateCfLicenseCloud,
 } from '../lib/cloudflare';
 import {
@@ -107,6 +116,8 @@ export function LicensesView({
   onSaveWorkerUrl,
   onCreateLocalLicense,
   onUpdateLocalLicense,
+  onSyncCfLicensesToLocal,
+  onSyncCfAppsToCatalogue,
   onPrintLicense,
   onShareLicense,
   onOpenAssistant,
@@ -138,6 +149,8 @@ export function LicensesView({
     patch: Partial<Pick<LicenseRecord, 'status' | 'expiresAt' | 'maxDevices' | 'cloudEnabled' | 'cloudQuotaBytes' | 'cloudRequestsDay' | 'revokeReason' | 'notes'>>,
     comment: string
   ) => Promise<boolean>;
+  onSyncCfLicensesToLocal?: (cfLicenses: CfLicense[], cfApps: CfApp[]) => Promise<{ imported: number; updated: number; createdProducts: number; createdClients: number }>;
+  onSyncCfAppsToCatalogue?: (cfApps: CfApp[]) => Promise<{ created: number; updated: number }>;
   onPrintLicense: (lic: LicenseRecord) => void;
   onShareLicense?: (lic: LicenseRecord) => void;
   onOpenAssistant?: (initialPrompt: string) => void;
@@ -151,6 +164,7 @@ export function LicensesView({
   const [licPlanFilter, setLicPlanFilter] = useState('tous');
   const [licCloudFilter, setLicCloudFilter] = useState<'tous' | 'cloud' | 'local' | 'expiring'>('tous');
   const [licSort, setLicSort] = useState<'recent' | 'expiry_asc' | 'devices_desc' | 'client'>('recent');
+  const [showLocalFilters, setShowLocalFilters] = useState(false);
 
   // Public worker probe
   const [probeBusy, setProbeBusy] = useState(false);
@@ -171,7 +185,14 @@ export function LicensesView({
   const [cfTrials, setCfTrials] = useState<CfTrial[]>([]);
   const [cfUsage, setCfUsage] = useState<{ usage: unknown; quotas: unknown } | null>(null);
   const [cfBusy, setCfBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [cfAutoLoaded, setCfAutoLoaded] = useState(false);
   const [cfFilterProduct, setCfFilterProduct] = useState('');
+  const [qCf, setQCf] = useState('');
+  const [cfStatusFilter, setCfStatusFilter] = useState('tous');
+  const [cfModeFilter, setCfModeFilter] = useState('tous');
+  const [cfSort, setCfSort] = useState<'recent' | 'product' | 'expiry_asc' | 'activations_desc'>('recent');
+  const [showCfFilters, setShowCfFilters] = useState(false);
 
   // Modals & Encrypted Vault state
   const [newLocalOpen, setNewLocalOpen] = useState(false);
@@ -182,6 +203,7 @@ export function LicensesView({
   const [policyEdit, setPolicyEdit] = useState<CfAppPolicy | null>(null);
   const [newCfAppOpen, setNewCfAppOpen] = useState(false);
   const [localDetail, setLocalDetail] = useState<LicenseRecord | null>(null);
+  const [cfDetail, setCfDetail] = useState<CfLicense | null>(null);
 
   const [vaultMeta, setVaultMeta] = useState<VaultMeta>(() => getVaultMeta(member.uid));
   const [bioCaps, setBioCaps] = useState<BiometricCapabilities>({
@@ -220,13 +242,48 @@ export function LicensesView({
     }
   };
 
-  const loadCfApps = async (sessionOverride?: CfSession) => {
+  const loadCfApps = async (sessionOverride?: CfSession, quiet = false): Promise<CfApp[]> => {
     const sess = sessionOverride || cfSession;
     setCfBusy(true);
     try {
       const apps = await fetchCfApps(sess);
       setCfApps(apps);
-      notify(`${apps.length} application(s) lue(s) depuis Cloudflare D1.`, 'ok');
+      if (!quiet) notify(`${apps.length} application(s) lue(s) depuis Cloudflare D1.`, 'ok');
+      return apps;
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Erreur Worker.', 'err');
+      return [];
+    } finally {
+      setCfBusy(false);
+    }
+  };
+
+  const loadCfLicenses = async (prodFilter?: string, sessionOverride?: CfSession, quiet = false): Promise<CfLicense[]> => {
+    const sess = sessionOverride || cfSession;
+    setCfBusy(true);
+    try {
+      const lics = await fetchCfLicenses(sess, prodFilter || undefined);
+      setCfLicenses(lics);
+      if (!quiet) notify(`${lics.length} licence(s) lue(s) depuis Cloudflare D1.`, 'ok');
+      return lics;
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Erreur Worker.', 'err');
+      return [];
+    } finally {
+      setCfBusy(false);
+    }
+  };
+
+  const syncAllD1 = async (sessionOverride?: CfSession, quiet = false) => {
+    const sess = sessionOverride || cfSession;
+    setCfBusy(true);
+    try {
+      const [apps, lics] = await Promise.all([fetchCfApps(sess), fetchCfLicenses(sess, undefined)]);
+      setCfApps(apps);
+      setCfLicenses(lics);
+      if (!quiet) {
+        notify(`Cloudflare D1 synchronisé : ${apps.length} application(s), ${lics.length} licence(s).`, 'ok');
+      }
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Erreur Worker.', 'err');
     } finally {
@@ -234,19 +291,16 @@ export function LicensesView({
     }
   };
 
-  const loadCfLicenses = async (prodFilter = cfFilterProduct, sessionOverride?: CfSession) => {
-    const sess = sessionOverride || cfSession;
-    setCfBusy(true);
-    try {
-      const lics = await fetchCfLicenses(sess, prodFilter || undefined);
-      setCfLicenses(lics);
-      notify(`${lics.length} licence(s) lue(s) depuis Cloudflare D1.`, 'ok');
-    } catch (e) {
-      notify(e instanceof Error ? e.message : 'Erreur Worker.', 'err');
-    } finally {
-      setCfBusy(false);
+  useEffect(() => {
+    if (!workerConnected) {
+      setCfAutoLoaded(false);
+      return;
     }
-  };
+    if (!cfAutoLoaded) {
+      setCfAutoLoaded(true);
+      void syncAllD1(cfSession, true);
+    }
+  }, [workerConnected, cfAutoLoaded]);
 
   const loadCfTrialsAndUsage = async () => {
     setCfBusy(true);
@@ -276,8 +330,8 @@ export function LicensesView({
     onCfSessionChange(nextSession);
     setUnlockPin('');
     setVaultMeta(getVaultMeta(member.uid));
-    await loadCfApps(nextSession);
-    await loadCfLicenses(cfFilterProduct, nextSession);
+    setCfAutoLoaded(true);
+    await syncAllD1(nextSession, false);
   };
 
   const handlePinUnlock = async (e?: React.FormEvent) => {
@@ -426,6 +480,88 @@ export function LicensesView({
   const expiringCount = state.licenses.filter((l) => isLicenseExpiring(l.expiresAt, l.status)).length;
   const inactiveClientsList = useMemo(() => inactiveClients(state, new Date(), 180), [state]);
   const collabCount = state.licenses.filter((l) => l.licenseMode === 'collaborative' && l.status === 'active').length;
+
+  const cfProductOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of cfApps) if (a.productId) set.add(a.productId.toUpperCase());
+    for (const l of cfLicenses) if (l.productId) set.add(l.productId.toUpperCase());
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [cfApps, cfLicenses]);
+
+  const filteredCfLicenses = useMemo(() => {
+    const term = qCf.trim().toLowerCase();
+    const list = cfLicenses.filter((l) => {
+      if (cfFilterProduct && l.productId.toUpperCase() !== cfFilterProduct.toUpperCase()) return false;
+      if (cfStatusFilter !== 'tous' && l.status.toLowerCase() !== cfStatusFilter.toLowerCase()) return false;
+      if (cfModeFilter !== 'tous' && l.licenseMode !== cfModeFilter) return false;
+      if (!term) return true;
+      return [
+        l.id,
+        l.productId,
+        l.codePrefix || '',
+        l.customerName,
+        l.customerEmail || '',
+        l.customerPhone || '',
+        l.paymentReference || '',
+        l.plan,
+        l.licenseMode,
+        l.status,
+        l.notes || '',
+      ]
+        .join(' ')
+        .toLowerCase()
+        .includes(term);
+    });
+    return [...list].sort((a, b) => {
+      if (cfSort === 'product') return a.productId.localeCompare(b.productId);
+      if (cfSort === 'expiry_asc') return (a.expiresAt || '9999-12-31').localeCompare(b.expiresAt || '9999-12-31');
+      if (cfSort === 'activations_desc') return (b.activations ?? 0) - (a.activations ?? 0);
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    });
+  }, [cfLicenses, qCf, cfFilterProduct, cfStatusFilter, cfModeFilter, cfSort]);
+
+  const localFilterCount =
+    (licStatusFilter !== 'tous' ? 1 : 0) +
+    (licModeFilter !== 'tous' ? 1 : 0) +
+    (licPlanFilter !== 'tous' ? 1 : 0) +
+    (licCloudFilter !== 'tous' ? 1 : 0) +
+    (licSort !== 'recent' ? 1 : 0);
+
+  const cfFilterCount =
+    (cfFilterProduct ? 1 : 0) +
+    (cfStatusFilter !== 'tous' ? 1 : 0) +
+    (cfModeFilter !== 'tous' ? 1 : 0) +
+    (cfSort !== 'recent' ? 1 : 0);
+
+  const handleBulkSyncCfToLocal = async () => {
+    if (!onSyncCfLicensesToLocal || cfLicenses.length === 0) return;
+    setSyncBusy(true);
+    try {
+      const target = filteredCfLicenses.length > 0 ? filteredCfLicenses : cfLicenses;
+      const res = await onSyncCfLicensesToLocal(target, cfApps);
+      notify(
+        `Sync D1 → Local : ${res.imported} importée(s), ${res.updated} mise(s) à jour (${res.createdProducts} app(s), ${res.createdClients} client(s) créés).`,
+        'ok'
+      );
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Erreur synchronisation D1 → Local.', 'err');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
+
+  const handleSyncAppsCatalogue = async () => {
+    if (!onSyncCfAppsToCatalogue || cfApps.length === 0) return;
+    setSyncBusy(true);
+    try {
+      const res = await onSyncCfAppsToCatalogue(cfApps);
+      notify(`Catalogue synchronisé depuis D1 : ${res.created} créé(s), ${res.updated} mis à jour.`, 'ok');
+    } catch (e) {
+      notify(e instanceof Error ? e.message : 'Erreur sync catalogue.', 'err');
+    } finally {
+      setSyncBusy(false);
+    }
+  };
 
   const exportCsv = () => {
     const csv = buildCsv(
@@ -607,10 +743,7 @@ export function LicensesView({
                       variant="primary"
                       className="w-full"
                       disabled={!workerConnected || cfBusy}
-                      onClick={async () => {
-                        await loadCfApps();
-                        await loadCfLicenses();
-                      }}
+                      onClick={() => void syncAllD1()}
                     >
                       <Cloud className="h-4 w-4" /> Synchroniser D1
                     </Button>
@@ -662,15 +795,15 @@ export function LicensesView({
           </div>
         )}
         <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-          Le jeton n’est jamais stocké en clair dans le navigateur ni dans Firestore : l’enregistrement utilise un chiffrement local WebCrypto (PBKDF2 + AES-GCM 256) protégé par votre code PIN à 4 chiffres (effacement automatique après 5 échecs) et optionnellement votre biométrie plateforme.
+          Le jeton n’est jamais stocké en clair : l’enregistrement utilise un chiffrement local WebCrypto (PBKDF2 + AES-GCM 256) protégé par votre code PIN à 4 chiffres (effacement automatique après 5 échecs) et optionnellement votre biométrie plateforme.
         </p>
       </SectionCard>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard label="Dossiers licences actifs" value={activeLocalCount} sub="Suivi commercial Firebase" />
+        <KpiCard label="Dossiers licences actifs" value={activeLocalCount} sub="Suivi commercial local" />
         <KpiCard label="Licences collaboratives" value={collabCount} sub="Workspace partagé V3" />
         <KpiCard label="Expirant sous 30 jours" value={expiringCount} tone={expiringCount > 0 ? 'warn' : 'neutral'} />
-        <KpiCard label="Licences Cloudflare D1 lues" value={workerConnected ? cfLicenses.length : '—'} sub={workerConnected ? 'En direct du Worker' : 'Non connecté'} />
+        <KpiCard label="Licences Cloudflare D1 lues" value={workerConnected ? cfLicenses.length : '—'} sub={workerConnected ? `${cfProductOptions.length} app(s) détectée(s)` : 'Non connecté'} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -698,9 +831,16 @@ export function LicensesView({
             </>
           )}
           {tab === 'cf_licenses' && canWrite && workerConnected && (
-            <Button size="sm" variant="primary" onClick={() => setNewCfLicenseOpen(true)}>
-              <KeyRound className="h-3.5 w-3.5" /> Émettre sur Cloudflare
-            </Button>
+            <>
+              {onSyncCfLicensesToLocal && cfLicenses.length > 0 && (
+                <Button size="sm" variant="secondary" disabled={syncBusy} onClick={() => void handleBulkSyncCfToLocal()}>
+                  <Download className="h-3.5 w-3.5" /> {syncBusy ? 'Import…' : 'Tout importer D1 → Local'}
+                </Button>
+              )}
+              <Button size="sm" variant="primary" onClick={() => setNewCfLicenseOpen(true)}>
+                <KeyRound className="h-3.5 w-3.5" /> Émettre sur Cloudflare
+              </Button>
+            </>
           )}
           {tab === 'cf_policies' && canWrite && workerConnected && (
             <Button size="sm" variant="primary" onClick={() => setNewCfAppOpen(true)}>
@@ -710,44 +850,58 @@ export function LicensesView({
         </div>
       </div>
 
-      {/* TAB 1: Commercial tracking dossiers in Firebase */}
+      {/* TAB 1: Commercial tracking dossiers (Local Storage) */}
       {tab === 'dossiers' && (
         <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBar value={q} onChange={setQ} placeholder="Produit, client, mode, réf. paiement…" />
-              <Select aria-label="Statut licence" className="w-auto" value={licStatusFilter} onChange={(e) => setLicStatusFilter(e.target.value)}>
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1 sm:max-w-md">
+                <SearchBar value={q} onChange={setQ} placeholder="Produit, client, mode, réf. paiement…" className="min-w-0 flex-1" />
+                <Button
+                  size="sm"
+                  variant={showLocalFilters || localFilterCount > 0 ? 'primary' : 'secondary'}
+                  className="shrink-0 whitespace-nowrap sm:hidden"
+                  onClick={() => setShowLocalFilters((v) => !v)}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Filtres{localFilterCount > 0 ? ` (${localFilterCount})` : ''}
+                </Button>
+              </div>
+              <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300 sm:text-right">{filteredLocal.length} licence(s)</div>
+            </div>
+            <div className={`${showLocalFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
+              <Select aria-label="Statut licence" className="h-8 text-xs sm:w-auto" value={licStatusFilter} onChange={(e) => setLicStatusFilter(e.target.value)}>
                 <option value="tous">Tous statuts</option>
                 <option value="active">Active</option>
-                <option value="revoked">Révoquée</option>
-                <option value="expired">Expirée</option>
+                <option value="suspendue">Suspendue</option>
+                <option value="révoquée">Révoquée</option>
+                <option value="expirée">Expirée</option>
               </Select>
-              <Select aria-label="Mode V3" className="w-auto" value={licModeFilter} onChange={(e) => setLicModeFilter(e.target.value)}>
+              <Select aria-label="Mode V3" className="h-8 text-xs sm:w-auto" value={licModeFilter} onChange={(e) => setLicModeFilter(e.target.value)}>
                 <option value="tous">Tous modes V3</option>
                 {LICENSE_MODES.map((m) => (
                   <option key={m.value} value={m.value}>{m.label}</option>
                 ))}
               </Select>
-              <Select aria-label="Formule licence" className="w-auto" value={licPlanFilter} onChange={(e) => setLicPlanFilter(e.target.value)}>
+              <Select aria-label="Formule licence" className="h-8 text-xs sm:w-auto" value={licPlanFilter} onChange={(e) => setLicPlanFilter(e.target.value)}>
                 <option value="tous">Toutes formules</option>
                 {LICENSE_PLANS.map((p) => (
                   <option key={p.value} value={p.value}>{p.label}</option>
                 ))}
               </Select>
-              <Select aria-label="Filtre Cloud / échéance" className="w-auto" value={licCloudFilter} onChange={(e) => setLicCloudFilter(e.target.value as typeof licCloudFilter)}>
+              <Select aria-label="Filtre Cloud / échéance" className="h-8 text-xs sm:w-auto" value={licCloudFilter} onChange={(e) => setLicCloudFilter(e.target.value as typeof licCloudFilter)}>
                 <option value="tous">Cloud / expiration : tous</option>
                 <option value="cloud">Cloud activé</option>
                 <option value="local">Local uniquement</option>
                 <option value="expiring">Expire sous 30 jours</option>
               </Select>
-              <Select aria-label="Tri licences" className="w-auto" value={licSort} onChange={(e) => setLicSort(e.target.value as typeof licSort)}>
+              <Select aria-label="Tri licences" className="h-8 text-xs sm:w-auto" value={licSort} onChange={(e) => setLicSort(e.target.value as typeof licSort)}>
                 <option value="recent">Tri : Plus récents</option>
                 <option value="expiry_asc">Tri : Expiration proche</option>
                 <option value="devices_desc">Tri : Appareils max</option>
                 <option value="client">Tri : Client A→Z</option>
               </Select>
             </div>
-            <div className="font-mono tabular-nums text-slate-600 dark:text-slate-300">{filteredLocal.length} licence(s)</div>
           </div>
           {filteredLocal.length ? (
             <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
@@ -820,27 +974,84 @@ export function LicensesView({
         !workerConnected ? (
           <EmptyState
             title="Connexion Cloudflare requise"
-            description="Saisissez votre jeton administrateur ou votre preuve OWNER MASTER ci-dessus (en mémoire uniquement) pour lire et administrer les vraies licences D1."
+            description="Saisissez votre jeton administrateur ou votre preuve OWNER MASTER ci-dessus (en mémoire uniquement) pour lire, éditer et importer les vraies licences D1 de toutes vos applications."
           />
         ) : (
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                placeholder="Filtrer par Product ID (ex : CPV_PRO)"
-                className="max-w-xs"
-                value={cfFilterProduct}
-                onChange={(e) => setCfFilterProduct(e.target.value.toUpperCase())}
-              />
-              <Button size="sm" variant="secondary" onClick={() => loadCfLicenses(cfFilterProduct)} disabled={cfBusy}>
-                <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Actualiser
-              </Button>
+            <div className="rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1 sm:max-w-md">
+                  <SearchBar
+                    value={qCf}
+                    onChange={setQCf}
+                    placeholder="Rechercher ID, client, e-mail, réf., Product ID…"
+                    className="min-w-0 flex-1"
+                  />
+                  <Button
+                    size="sm"
+                    variant={showCfFilters || cfFilterCount > 0 ? 'primary' : 'secondary'}
+                    className="shrink-0 whitespace-nowrap sm:hidden"
+                    onClick={() => setShowCfFilters((v) => !v)}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    Filtres{cfFilterCount > 0 ? ` (${cfFilterCount})` : ''}
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+                  <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                    {filteredCfLicenses.length} / {cfLicenses.length} licence(s)
+                  </span>
+                  <Button size="sm" variant="secondary" className="shrink-0 whitespace-nowrap" onClick={() => void syncAllD1()} disabled={cfBusy}>
+                    <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Actualiser D1
+                  </Button>
+                </div>
+              </div>
+
+              <div className={`${showCfFilters ? 'mt-2 grid' : 'hidden'} grid-cols-2 gap-2 sm:mt-2 sm:flex sm:flex-wrap sm:items-center`}>
+                <Select
+                  aria-label="Application D1"
+                  className="h-8 text-xs sm:w-auto"
+                  value={cfFilterProduct}
+                  onChange={(e) => setCfFilterProduct(e.target.value)}
+                >
+                  <option value="">Toutes applications ({cfProductOptions.length})</option>
+                  {cfProductOptions.map((pid) => {
+                    const matchedApp = cfApps.find((a) => a.productId.toUpperCase() === pid);
+                    return (
+                      <option key={pid} value={pid}>
+                        {pid}{matchedApp?.name && matchedApp.name !== pid ? ` — ${matchedApp.name}` : ''}
+                      </option>
+                    );
+                  })}
+                </Select>
+                <Select aria-label="Statut D1" className="h-8 text-xs sm:w-auto" value={cfStatusFilter} onChange={(e) => setCfStatusFilter(e.target.value)}>
+                  <option value="tous">Tous statuts</option>
+                  <option value="active">Active</option>
+                  <option value="revoked">Révoquée (revoked)</option>
+                  <option value="suspended">Suspendue</option>
+                  <option value="expired">Expirée</option>
+                </Select>
+                <Select aria-label="Mode V3 D1" className="h-8 text-xs sm:w-auto" value={cfModeFilter} onChange={(e) => setCfModeFilter(e.target.value)}>
+                  <option value="tous">Tous modes V3</option>
+                  {LICENSE_MODES.map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                </Select>
+                <Select aria-label="Tri D1" className="h-8 text-xs sm:w-auto" value={cfSort} onChange={(e) => setCfSort(e.target.value as typeof cfSort)}>
+                  <option value="recent">Tri : Plus récentes</option>
+                  <option value="product">Tri : Product ID</option>
+                  <option value="expiry_asc">Tri : Expiration proche</option>
+                  <option value="activations_desc">Tri : Activations</option>
+                </Select>
+              </div>
             </div>
-            {cfLicenses.length ? (
+
+            {filteredCfLicenses.length ? (
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <table className="w-full min-w-[880px] text-left text-sm">
+                <table className="w-full min-w-[920px] text-left text-sm">
                   <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                     <tr>
-                      <th className="px-4 py-2.5 font-medium">Product ID</th>
+                      <th className="px-4 py-2.5 font-medium">Product ID / Réf. D1</th>
                       <th className="px-4 py-2.5 font-medium">Client</th>
                       <th className="px-4 py-2.5 font-medium">Formule & Mode</th>
                       <th className="px-4 py-2.5 font-medium">Activations</th>
@@ -851,42 +1062,57 @@ export function LicensesView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {cfLicenses.map((lic) => (
-                      <tr key={lic.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="px-4 py-2.5 font-mono text-xs font-semibold">{lic.productId}</td>
-                        <td className="px-4 py-2.5 text-xs">
-                          <div className="font-medium text-slate-900 dark:text-slate-100">{lic.customerName}</div>
-                          <div className="text-slate-500">{lic.customerEmail || '—'}</div>
-                        </td>
-                        <td className="px-4 py-2.5 text-xs">
-                          <div>{LICENSE_PLAN_LABELS[lic.plan] || lic.plan}</div>
-                          <div className="text-slate-500">{LICENSE_MODE_LABELS[lic.licenseMode] || lic.licenseMode}</div>
-                        </td>
-                        <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{lic.activations ?? 0} / {lic.maxDevices}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300">{lic.paymentReference || '—'}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs">{lic.expiresAt ? dateFr(lic.expiresAt) : 'À vie'}</td>
-                        <td className="px-4 py-2.5"><StatusLabel label={lic.status} /></td>
-                        <td className="px-4 py-2.5">
-                          <div className="flex justify-end gap-1.5">
-                            <Button size="sm" variant="secondary" onClick={() => openCloudQuotaModal(lic)}>Quotas Cloud</Button>
-                            {lic.status === 'active' && canWrite && (
-                              <Button
-                                size="sm"
-                                variant="danger"
-                                onClick={() => setRevokeModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}` })}
-                              >
-                                Révoquer
+                    {filteredCfLicenses.map((lic) => {
+                      const alreadyLocal = state.licenses.some((l) => l.cfLicenseId === lic.id);
+                      return (
+                        <tr key={lic.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-4 py-2.5">
+                            <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{lic.productId || '—'}</div>
+                            <div className="font-mono text-[11px] text-slate-500">{lic.codePrefix ? `${lic.codePrefix}…` : lic.id.slice(0, 12)}</div>
+                          </td>
+                          <td className="px-4 py-2.5 text-xs">
+                            <div className="font-medium text-slate-900 dark:text-slate-100">{lic.customerName}</div>
+                            <div className="text-slate-500">{lic.customerEmail || lic.customerPhone || '—'}</div>
+                          </td>
+                          <td className="px-4 py-2.5 text-xs">
+                            <div>{LICENSE_PLAN_LABELS[lic.plan] || lic.plan}</div>
+                            <div className="text-slate-500">{LICENSE_MODE_LABELS[lic.licenseMode] || lic.licenseMode}</div>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{lic.activations ?? 0} / {lic.maxDevices}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs text-slate-600 dark:text-slate-300">{lic.paymentReference || '—'}</td>
+                          <td className="px-4 py-2.5 font-mono text-xs">{lic.expiresAt ? dateFr(lic.expiresAt) : 'À vie'}</td>
+                          <td className="px-4 py-2.5">
+                            <StatusLabel label={lic.status} />
+                            {alreadyLocal && <div className="mt-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">Synchronisée local</div>}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <div className="flex justify-end gap-1.5">
+                              <Button size="sm" variant="secondary" onClick={() => setCfDetail(lic)}>
+                                <Eye className="h-3.5 w-3.5" /> Détail / Éditer
                               </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              <Button size="sm" variant="ghost" onClick={() => openCloudQuotaModal(lic)}>Quotas</Button>
+                              {lic.status === 'active' && canWrite && (
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  onClick={() => setRevokeModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}` })}
+                                >
+                                  Révoquer
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             ) : (
-              <EmptyState title="Aucune licence retournée" description="Cliquez sur Actualiser pour interroger Cloudflare D1." />
+              <EmptyState
+                title={cfLicenses.length === 0 ? 'Aucune licence retournée' : 'Aucune licence pour ce filtre'}
+                description={cfLicenses.length === 0 ? 'Cliquez sur Actualiser D1 pour interroger Cloudflare D1 (toutes applications).' : 'Élargissez vos critères de recherche ou de produit.'}
+              />
             )}
           </div>
         )
@@ -898,9 +1124,16 @@ export function LicensesView({
           <EmptyState title="Connexion Cloudflare requise" description="Connectez-vous au Worker pour lire et modifier les politiques Cloud & collaboration par Product ID." />
         ) : (
           <div className="space-y-3">
-            <Button size="sm" variant="secondary" onClick={() => void loadCfApps()} disabled={cfBusy}>
-              <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Charger les applications D1
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="secondary" onClick={() => void loadCfApps()} disabled={cfBusy}>
+                <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Charger les applications D1
+              </Button>
+              {canWrite && onSyncCfAppsToCatalogue && cfApps.length > 0 && (
+                <Button size="sm" variant="secondary" onClick={() => void handleSyncAppsCatalogue()} disabled={syncBusy}>
+                  <Download className="h-3.5 w-3.5" /> {syncBusy ? 'Sync…' : 'Synchroniser Apps D1 → Catalogue'}
+                </Button>
+              )}
+            </div>
             {cfApps.length ? (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                 {cfApps.map((app) => (
@@ -1326,6 +1559,55 @@ export function LicensesView({
         />
       )}
 
+      {cfDetail && (
+        <CfLicenseDetailModal
+          initialLic={cfDetail}
+          session={cfSession}
+          cfApps={cfApps}
+          canWrite={canWrite}
+          onClose={() => setCfDetail(null)}
+          onNotify={notify}
+          onUpdated={async () => {
+            await loadCfLicenses(undefined, cfSession, true);
+          }}
+          onOpenQuotas={(lic) => {
+            setCfDetail(null);
+            void openCloudQuotaModal(lic);
+          }}
+          onRevoke={(lic) => {
+            setCfDetail(null);
+            setRevokeModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}` });
+          }}
+          onImportOne={
+            onSyncCfLicensesToLocal
+              ? async (lic) => {
+                  const res = await onSyncCfLicensesToLocal([lic], cfApps);
+                  notify(
+                    res.imported > 0
+                      ? 'Licence D1 importée dans les dossiers locaux.'
+                      : 'Dossier local existant mis à jour depuis Cloudflare D1.',
+                    'ok'
+                  );
+                }
+              : undefined
+          }
+          onSyncMirroredLocal={async (cfLic, patch) => {
+            const mirrored = state.licenses.find((l) => l.cfLicenseId === cfLic.id);
+            if (mirrored) {
+              await onUpdateLocalLicense(
+                mirrored.id,
+                {
+                  maxDevices: patch.maxDevices,
+                  expiresAt: patch.expiresAt ?? '',
+                  notes: patch.notes,
+                },
+                'Mise à jour depuis fiche Cloudflare D1'
+              );
+            }
+          }}
+        />
+      )}
+
       {saveVaultOpen && (cfSession.mode === 'bearer' || cfSession.mode === 'owner_master') && (
         <SaveVaultModal
           hasExistingVault={vaultMeta.hasVault}
@@ -1417,7 +1699,7 @@ function NewLocalLicenseModal({
   const isInternalPlan = f.type === 'owner' || f.type === 'test_day';
 
   return (
-    <Modal open title="Nouveau dossier licence (suivi Firebase)" subtitle="Les essais 7 jours (168 h) sont gérés automatiquement côté Worker Cloudflare V3. Pour émettre un code réel, utilisez l’onglet Cloudflare D1." onClose={onClose} size="md">
+    <Modal open title="Nouveau dossier licence (suivi local)" subtitle="Les essais 7 jours (168 h) sont gérés automatiquement côté Worker Cloudflare V3.1. Pour émettre un code réel, utilisez l’onglet Cloudflare D1." onClose={onClose} size="md">
       <form
         className="space-y-3"
         onSubmit={async (e) => {
@@ -1605,7 +1887,7 @@ function NewCfLicenseModal({
               {cfApps.map((a) => <option key={a.productId} value={a.productId}>{a.name}</option>)}
             </datalist>
           </Field>
-          <Field label="Client (suivi Firebase)">
+          <Field label="Client (suivi local)">
             <Select
               value={selectedClientId}
               onChange={(e) => {
@@ -2067,4 +2349,313 @@ function SaveVaultModal({
     </Modal>
   );
 }
+
+function CfLicenseDetailModal({
+  initialLic,
+  session,
+  cfApps,
+  canWrite,
+  onClose,
+  onNotify,
+  onUpdated,
+  onOpenQuotas,
+  onRevoke,
+  onImportOne,
+  onSyncMirroredLocal,
+}: {
+  initialLic: CfLicense;
+  session: CfSession;
+  cfApps: CfApp[];
+  canWrite: boolean;
+  onClose: () => void;
+  onNotify: (text: string, kind?: 'ok' | 'err' | 'info') => void;
+  onUpdated: () => Promise<void>;
+  onOpenQuotas: (lic: CfLicense) => void;
+  onRevoke: (lic: CfLicense) => void;
+  onImportOne?: (lic: CfLicense) => Promise<void>;
+  onSyncMirroredLocal: (lic: CfLicense, patch: { maxDevices: number; expiresAt: string | null; notes: string }) => Promise<void>;
+}) {
+  const [lic, setLic] = useState<CfLicense>(initialLic);
+  const [cloudInfo, setCloudInfo] = useState<CfCloudEntitlements | null>(
+    initialLic.cloudEnabled !== undefined
+      ? {
+          enabled: Boolean(initialLic.cloudEnabled),
+          maxBytes: initialLic.cloudMaxBytes ?? DEFAULT_LICENSE_CLOUD_BYTES,
+          requestsDay: initialLic.cloudRequestsDay ?? DEFAULT_LICENSE_REQUESTS_DAY,
+        }
+      : null
+  );
+  const [loadingDetail, setLoadingDetail] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showRaw, setShowRaw] = useState(false);
+
+  const [customerName, setCustomerName] = useState(initialLic.customerName || '');
+  const [customerEmail, setCustomerEmail] = useState(initialLic.customerEmail || '');
+  const [customerPhone, setCustomerPhone] = useState(initialLic.customerPhone || '');
+  const [plan, setPlan] = useState(initialLic.plan || 'annual');
+  const [licenseMode, setLicenseMode] = useState<LicenseMode>(initialLic.licenseMode || 'individual');
+  const [maxDevices, setMaxDevices] = useState(String(initialLic.maxDevices || 1));
+  const [paymentReference, setPaymentReference] = useState(initialLic.paymentReference || '');
+  const [expiresAt, setExpiresAt] = useState(initialLic.expiresAt ? String(initialLic.expiresAt).slice(0, 10) : '');
+  const [notes, setNotes] = useState(initialLic.notes || '');
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingDetail(true);
+    void (async () => {
+      try {
+        const [detailRes, cloudRes] = await Promise.allSettled([
+          fetchCfLicenseDetail(session, initialLic.id),
+          fetchCfLicenseCloud(session, initialLic.id),
+        ]);
+        if (cancelled) return;
+        if (detailRes.status === 'fulfilled') {
+          const d = detailRes.value;
+          setLic(d);
+          setCustomerName(d.customerName || '');
+          setCustomerEmail(d.customerEmail || '');
+          setCustomerPhone(d.customerPhone || '');
+          setPlan(d.plan || 'annual');
+          setLicenseMode(d.licenseMode || 'individual');
+          setMaxDevices(String(d.maxDevices || 1));
+          setPaymentReference(d.paymentReference || '');
+          setExpiresAt(d.expiresAt ? String(d.expiresAt).slice(0, 10) : '');
+          setNotes(d.notes || '');
+        }
+        if (cloudRes.status === 'fulfilled') {
+          setCloudInfo(cloudRes.value);
+        }
+      } finally {
+        if (!cancelled) setLoadingDetail(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialLic.id, session]);
+
+  const matchedApp = cfApps.find((a) => a.productId.toUpperCase() === (lic.productId || '').toUpperCase());
+  const devices = lic.devices || [];
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const devNum = Math.min(10, Math.max(1, Math.round(Number(maxDevices) || 1)));
+    const nextExpiry = expiresAt.trim() ? expiresAt.trim() : null;
+    setSaving(true);
+    try {
+      const updated = await updateCfLicense(session, lic.id, {
+        customerName: customerName.trim() || lic.customerName,
+        customerEmail: customerEmail.trim(),
+        customerPhone: customerPhone.trim() || undefined,
+        paymentReference: paymentReference.trim(),
+        maxDevices: devNum,
+        plan,
+        licenseMode: plan === 'owner' ? 'owner_master' : licenseMode,
+        expiresAt: nextExpiry,
+        notes: notes.trim(),
+      });
+      const merged: CfLicense = updated
+        ? { ...lic, ...updated }
+        : {
+            ...lic,
+            customerName: customerName.trim() || lic.customerName,
+            customerEmail: customerEmail.trim(),
+            customerPhone: customerPhone.trim() || undefined,
+            paymentReference: paymentReference.trim(),
+            maxDevices: devNum,
+            plan,
+            licenseMode: plan === 'owner' ? 'owner_master' : licenseMode,
+            expiresAt: nextExpiry,
+            notes: notes.trim(),
+          };
+      setLic(merged);
+      await onSyncMirroredLocal(merged, {
+        maxDevices: devNum,
+        expiresAt: nextExpiry,
+        notes: notes.trim(),
+      });
+      onNotify('Licence Cloudflare D1 mise à jour.', 'ok');
+      await onUpdated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erreur lors de la modification D1.', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleReactivate = async () => {
+    setSaving(true);
+    try {
+      await reactivateCfLicense(session, lic.id);
+      setLic((prev) => ({ ...prev, status: 'active' }));
+      onNotify('Licence réactivée sur Cloudflare D1.', 'ok');
+      await onUpdated();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Impossible de réactiver sur Cloudflare D1.', 'err');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Modal
+      open
+      title={`Licence Cloudflare D1 — ${lic.productId}${matchedApp?.name ? ` (${matchedApp.name})` : ''}`}
+      subtitle={`ID D1 : ${lic.id}${lic.codePrefix ? ` · Préfixe : ${lic.codePrefix}…` : ''}`}
+      onClose={onClose}
+      size="lg"
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex flex-wrap items-center gap-3">
+            <StatusLabel label={lic.status} />
+            <span>Créée : <strong className="font-mono">{lic.createdAt ? dateFr(lic.createdAt.slice(0, 10)) : '—'}</strong></span>
+            <span>MàJ : <strong className="font-mono">{lic.updatedAt ? dateFr(lic.updatedAt.slice(0, 10)) : '—'}</strong></span>
+            <span>Activations : <strong className="font-mono">{lic.activations ?? devices.length} / {lic.maxDevices}</strong></span>
+          </div>
+          {loadingDetail && <span className="text-[11px] text-slate-500">Chargement complet D1…</span>}
+        </div>
+
+        {/* Cloud & quick actions */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
+          <div>
+            <span className="font-semibold text-slate-700 dark:text-slate-200">Droits Cloud V3 : </span>
+            {cloudInfo ? (
+              <span className="text-slate-600 dark:text-slate-300">
+                {cloudInfo.enabled
+                  ? `Activé (${formatBytes(cloudInfo.maxBytes)} · ${cloudInfo.requestsDay} req/jour)`
+                  : 'Désactivé'}
+              </span>
+            ) : (
+              <span className="text-slate-500">Non renseigné</span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => onOpenQuotas(lic)}>
+              Modifier quotas Cloud
+            </Button>
+            {onImportOne && (
+              <Button size="sm" variant="secondary" onClick={() => void onImportOne(lic)}>
+                <Download className="h-3.5 w-3.5" /> Importer / MàJ en local
+              </Button>
+            )}
+          </div>
+        </div>
+
+        {/* Registered devices */}
+        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+            <Laptop className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            Appareils enregistrés ({devices.length || lic.activations || 0})
+          </div>
+          {devices.length > 0 ? (
+            <ul className="divide-y divide-slate-100 text-xs dark:divide-slate-800">
+              {devices.map((d, i) => (
+                <li key={d.deviceId || d.id || i} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                  <div>
+                    <span className="font-medium text-slate-800 dark:text-slate-200">{d.label || d.deviceName || 'Appareil'}</span>
+                    {d.platform && <span className="ml-2 text-slate-500">({d.platform}{d.appVersion ? ` v${d.appVersion}` : ''})</span>}
+                    <div className="font-mono text-[11px] text-slate-500">{d.deviceId || d.id || '—'}</div>
+                  </div>
+                  <div className="text-right font-mono text-[11px] text-slate-500">
+                    {d.activatedAt && <div>Activé : {dateFr(d.activatedAt.slice(0, 10))}</div>}
+                    {d.lastSeenAt && <div>Vu : {dateFr(d.lastSeenAt.slice(0, 10))}</div>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-slate-500">
+              {(lic.activations ?? 0) > 0
+                ? `${lic.activations} appareil(s) comptabilisé(s) côté D1 (liste détaillée non exposée par ce Worker).`
+                : 'Aucun appareil encore activé pour cette licence.'}
+            </p>
+          )}
+        </div>
+
+        {/* Editable fields form */}
+        <form onSubmit={(e) => void handleSave(e)} className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+          <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">Informations modifiables (PATCH D1)</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label="Nom du titulaire *">
+              <Input required disabled={!canWrite} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+            </Field>
+            <Field label="E-mail">
+              <Input type="email" disabled={!canWrite} value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} />
+            </Field>
+            <Field label="Téléphone">
+              <Input disabled={!canWrite} value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+261..." />
+            </Field>
+            <Field label="Référence paiement">
+              <Input disabled={!canWrite} value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />
+            </Field>
+            <Field label="Formule commerciale">
+              <Select disabled={!canWrite} value={plan} onChange={(e) => setPlan(e.target.value)}>
+                <option value="monthly">Mensuelle (30 j)</option>
+                <option value="annual">Annuelle (365 j)</option>
+                <option value="lifetime">À vie</option>
+                <option value="test_day">Test interne (1 j)</option>
+                <option value="owner">OWNER MASTER</option>
+              </Select>
+            </Field>
+            <Field label="Mode d’accès V3">
+              <Select
+                disabled={!canWrite || plan === 'owner'}
+                value={plan === 'owner' ? 'owner_master' : licenseMode}
+                onChange={(e) => setLicenseMode(e.target.value as LicenseMode)}
+              >
+                <option value="individual">Individuelle</option>
+                <option value="collaborative">Collaborative (Workspace)</option>
+                <option value="owner_master">OWNER MASTER</option>
+              </Select>
+            </Field>
+            <Field label="Appareils max (1–10)">
+              <Input type="number" min={1} max={10} disabled={!canWrite} value={maxDevices} onChange={(e) => setMaxDevices(e.target.value)} />
+            </Field>
+            <Field label="Expiration (vide = à vie)">
+              <Input type="date" disabled={!canWrite} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />
+            </Field>
+          </div>
+          <Field label="Notes / commentaire D1">
+            <Textarea rows={2} disabled={!canWrite} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </Field>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div className="flex flex-wrap gap-2">
+              {canWrite && lic.status === 'active' && (
+                <Button type="button" size="sm" variant="danger" onClick={() => onRevoke(lic)}>
+                  Révoquer
+                </Button>
+              )}
+              {canWrite && lic.status !== 'active' && (
+                <Button type="button" size="sm" variant="secondary" disabled={saving} onClick={() => void handleReactivate()}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Réactiver
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="ghost" onClick={() => setShowRaw((v) => !v)}>
+                {showRaw ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                JSON brut D1
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" variant="secondary" onClick={onClose}>Fermer</Button>
+              {canWrite && (
+                <Button type="submit" variant="primary" disabled={saving}>
+                  {saving ? 'Enregistrement…' : 'Enregistrer sur D1'}
+                </Button>
+              )}
+            </div>
+          </div>
+        </form>
+
+        {showRaw && (
+          <pre className="max-h-60 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300">
+            {JSON.stringify(lic.raw || lic, null, 2)}
+          </pre>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 
