@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-import { DEFAULT_WORKER_URL, downloadTextFile, round2 } from '../domain/domain';
+import { APP_VERSION, DEFAULT_WORKER_URL, downloadTextFile, round2 } from '../domain/domain';
 import type { WorkspaceState } from '../types';
 
 const LOCAL_BACKUPS_KEY = 'appforge_local_backups_v1';
@@ -76,10 +76,10 @@ export function buildWorkspaceBackupJson(state: WorkspaceState): {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}`;
-  const filename = `appforge-backup-v2-${stamp}.json`;
+  const filename = `appforge-backup-${APP_VERSION}-${stamp}.json`;
   const payload = {
     schema: 2,
-    appVersion: 'v1.0.0',
+    appVersion: APP_VERSION,
     exportedAt: now.toISOString(),
     company: state.config,
     counters: state.counters,

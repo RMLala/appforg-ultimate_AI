@@ -19,6 +19,7 @@ import {
   validateBackupPayload,
   validateLicenseEmission,
   validateProductPolicy,
+  withAppVersionFilename,
 } from '../src/domain/domain';
 import {
   BLUEPRINT_SECTOR_PRESETS,
@@ -28,7 +29,7 @@ import {
   estimateBlueprintPrice,
   normalizeBlueprintPolicy,
 } from '../src/domain/blueprint';
-import { buildAntiSuppressionMergedBackup, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
+import { buildAntiSuppressionMergedBackup, buildWorkspaceBackupJson, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
 import { normalizeCfApp, normalizeCfLicense } from '../src/lib/cloudflare';
 import type { WorkspaceState } from '../src/types';
 
@@ -261,6 +262,7 @@ test('blueprint: chiffrage, complétude, politique V3 collaborative et prompts I
   assert.ok(aiPrompt.includes('Download/backup'));
   assert.ok(aiPrompt.includes('suppressUnsupportedCompileSdk=36'));
   assert.ok(aiPrompt.includes('^0.28.0'));
+  assert.ok(aiPrompt.includes('nommage versionné'));
   assert.ok(aiPrompt.includes('Guide utilisateur'));
   assert.ok(clientSpec.includes('# Cahier des charges fonctionnel — PharmaGest'));
   assert.ok(clientSpec.includes('Guide utilisateur'));
@@ -373,8 +375,12 @@ test('isValidPin4, règle bidirectionnelle owner_master et auditV3Compliance', (
   assert.equal(checks.find((c) => c.id === 'v3-cloud-quotas')?.ok, true);
 });
 
-test('APP_VERSION est configuré en v1.0.0', () => {
+test('APP_VERSION est configuré en v1.0.0 et inclus dans les noms de fichiers', () => {
   assert.equal(APP_VERSION, 'v1.0.0');
+  assert.equal(withAppVersionFilename('appforge-clients.csv'), 'appforge-clients-v1.0.0.csv');
+  assert.equal(withAppVersionFilename('appforge-backup-v1.0.0-2026-12-29.json'), 'appforge-backup-v1.0.0-2026-12-29.json');
+  const snap = buildWorkspaceBackupJson(makeEmptyState());
+  assert.ok(snap.filename.includes(APP_VERSION));
 });
 
 test('normalizeCfApp et normalizeCfLicense gèrent snake_case et licences externes D1', () => {

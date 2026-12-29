@@ -898,11 +898,23 @@ export function buildCsv(headers: string[], rows: Array<Array<string | number | 
   return [headers.map(cell).join(';'), ...rows.map((r) => r.map(cell).join(';'))].join('\r\n');
 }
 
+export function withAppVersionFilename(filename: string, version: string = APP_VERSION): string {
+  const cleanName = filename.trim();
+  const cleanVer = version.trim().startsWith('v') ? version.trim() : `v${version.trim()}`;
+  if (!cleanName || !cleanVer) return cleanName;
+  if (cleanName.toLowerCase().includes(cleanVer.toLowerCase())) return cleanName;
+  const dotIdx = cleanName.lastIndexOf('.');
+  if (dotIdx > 0) {
+    return `${cleanName.slice(0, dotIdx)}-${cleanVer}${cleanName.slice(dotIdx)}`;
+  }
+  return `${cleanName}-${cleanVer}`;
+}
+
 export function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = filename;
+  a.download = withAppVersionFilename(filename);
   document.body.appendChild(a);
   a.click();
   a.remove();

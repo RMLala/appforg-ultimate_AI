@@ -9,6 +9,7 @@ import {
   invoiceStatusLabel,
   LICENSE_MODE_LABELS,
   LICENSE_PLAN_LABELS,
+  withAppVersionFilename,
 } from '../domain/domain';
 import { BLUEPRINT_MODULES, normalizeBlueprintPolicy, parseBlueprintSpec } from '../domain/blueprint';
 import type {
@@ -331,7 +332,7 @@ export function downloadTextFile(filename: string, content: string, mime = 'text
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
+  a.download = withAppVersionFilename(filename);
   document.body.appendChild(a);
   a.click();
   a.remove();

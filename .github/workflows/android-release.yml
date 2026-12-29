@@ -1,4 +1,4 @@
-name: Android Release APK (API 29-36)
+name: Android Release APK (API 24-36)
 
 on:
   workflow_dispatch:
@@ -17,6 +17,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Lire la version de l'application (package.json)
+        id: meta
+        run: |
+          RAW_VER=$(node -p "require('./package.json').version")
+          APP_VER="v${RAW_VER#v}"
+          echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
+          echo "Version détectée : $APP_VER"
 
       - name: Setup Java 21 Temurin (sans cache gradle)
         uses: actions/setup-java@v4
@@ -41,11 +49,11 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configurer SDK Android API 29 -> 36 et permissions
+      - name: Configurer SDK Android API 24 -> 36, version, permissions et signature Gradle
         run: |
           cat > android/variables.gradle << 'EOF'
           ext {
-              minSdkVersion = 29
+              minSdkVersion = 24
               compileSdkVersion = 36
               targetSdkVersion = 36
               androidxActivityVersion = '1.9.2'
@@ -62,7 +70,51 @@ jobs:
           }
           EOF
           grep -q "android.suppressUnsupportedCompileSdk=36" android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
-          python3 - << 'PY'
+          APP_RAW_VER="${{ steps.meta.outputs.version }}"
+          APP_SEMVER="${APP_RAW_VER#v}"
+          APP_VERSION_CODE=$(node -p "const p='${APP_SEMVER}'.split('.').map(n=>parseInt(n,10)||0); (p[0]*10000)+(p[1]*100)+(p[2]||0) || 1")
+          APP_VERSION_CODE="$APP_VERSION_CODE" APP_SEMVER="$APP_SEMVER" python3 - << 'PY'
+          import os
+          import re
+
+          version_code = os.environ["APP_VERSION_CODE"]
+          version_name = os.environ["APP_SEMVER"]
+          gradle_path = "android/app/build.gradle"
+          with open(gradle_path, "r", encoding="utf-8") as f:
+              g = f.read()
+          g = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', g, count=1)
+          g = re.sub(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', g, count=1)
+
+          if "signingConfigs" not in g:
+              signing_block = """    signingConfigs {
+                  release {
+                      if (System.getenv("RELEASE_KEYSTORE_PATH")) {
+                          storeFile file(System.getenv("RELEASE_KEYSTORE_PATH"))
+                          storePassword System.getenv("KEYSTORE_PASSWORD")
+                          keyAlias System.getenv("KEY_ALIAS")
+                          keyPassword System.getenv("KEY_PASSWORD")
+                          enableV1Signing true
+                          enableV2Signing true
+                          enableV3Signing true
+                      }
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release"""
+              g_new = re.sub(
+                  r'buildTypes\s*\{\s*release\s*\{',
+                  signing_block,
+                  g,
+                  count=1,
+              )
+              if g_new == g:
+                  raise RuntimeError("Impossible d'injecter signingConfigs.release dans android/app/build.gradle")
+              g = g_new
+
+          with open(gradle_path, "w", encoding="utf-8") as f:
+              f.write(g)
+
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest = f.read()
@@ -145,13 +197,7 @@ jobs:
               f.write(bg_xml)
           PY
 
-      - name: Compiler l'APK Release non signé
-        run: |
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
-
-      - name: Signer et vérifier l'APK Release (apksigner)
+      - name: Compiler et signer l'APK Release via Gradle (V1+V2+V3)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -162,26 +208,48 @@ jobs:
             echo "Les 4 secrets GitHub KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS et KEY_PASSWORD sont requis."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > release-keystore.jks
+          export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RELEASE_KEYSTORE_PATH"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cd ..
+          OUT_DIR="android/app/build/outputs/apk/release"
+          ls -lh "$OUT_DIR"
+          BUILT_APK="$OUT_DIR/app-release.apk"
+          if [ ! -f "$BUILT_APK" ]; then
+            echo "app-release.apk introuvable après assembleRelease"
+            exit 1
+          fi
+          SIGNED_APK="$OUT_DIR/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
+          cp "$BUILT_APK" "$SIGNED_APK"
+
+      - name: Vérifier l'APK Release (zipalign, apksigner, aapt2, resources.arsc)
+        run: |
+          SIGNED_APK="android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           ANDROID_SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
-          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
-          ALIGNED_APK="android/app/build/outputs/apk/release/app-release-aligned.apk"
-          SIGNED_APK="android/app/build/outputs/apk/release/appforge-studio-v1.0.0-release-signed.apk"
-          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
-          "$BUILD_TOOLS_DIR/apksigner" sign \
-            --ks release-keystore.jks \
-            --ks-pass "env:KEYSTORE_PASSWORD" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --key-pass "env:KEY_PASSWORD" \
-            --out "$SIGNED_APK" \
-            "$ALIGNED_APK"
-          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
-          rm -f release-keystore.jks
+          BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 \( -name "36.*" -o -name "35.*" \) | sort -V | tail -n 1)
+          if [ -z "$BUILD_TOOLS_DIR" ]; then
+            BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          fi
+          echo "Build-tools utilisé pour vérification : $BUILD_TOOLS_DIR"
+          "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$SIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$SIGNED_APK"
+          unzip -vl "$SIGNED_APK" | grep -E 'resources\.arsc|AndroidManifest\.xml|classes\.dex'
+          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
+            "$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK" | head -n 30
+          elif [ -x "$BUILD_TOOLS_DIR/aapt" ]; then
+            "$BUILD_TOOLS_DIR/aapt" dump badging "$SIGNED_APK" | head -n 30
+          fi
+          sha256sum "$SIGNED_APK"
+
+      - name: Nettoyer le keystore temporaire
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
       - name: Publier l'APK Release signé
         uses: actions/upload-artifact@v4
         with:
-          name: appforge-studio-android-release-apk
-          path: android/app/build/outputs/apk/release/appforge-studio-v1.0.0-release-signed.apk
+          name: appforge-studio-${{ steps.meta.outputs.version }}-android-release-apk
+          path: android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk
           retention-days: 30
