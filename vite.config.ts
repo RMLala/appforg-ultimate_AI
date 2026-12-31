@@ -55,13 +55,13 @@ export default defineConfig(() => {
               icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
-              name: 'Clients & CRM',
-              short_name: 'CRM',
+              name: 'Clients',
+              short_name: 'Clients',
               url: '/?section=crm',
               icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
             },
             {
-              name: 'Devis & Factures',
+              name: 'Devis et Factures',
               short_name: 'Ventes',
               url: '/?section=ventes',
               icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }],

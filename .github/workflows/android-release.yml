@@ -2,6 +2,11 @@ name: Android Release APK (API 24-36)
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version SemVer optionnelle (ex: 1.2.0). Laisser vide pour auto-incrémenter 1.0.<run_number>"
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -15,19 +20,55 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js 22 (sans cache npm)
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Lire la version de l'application (package.json)
+      - name: Générer automatiquement la version SemVer et versionCode
         id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
-          RAW_VER=$(node -p "require('./package.json').version")
-          APP_VER="v${RAW_VER#v}"
+          BASE_RAW=$(node -p "require('./package.json').version" | sed 's/^v//')
+          BASE_MAJOR=$(echo "$BASE_RAW" | cut -d. -f1)
+          BASE_MINOR=$(echo "$BASE_RAW" | cut -d. -f2)
+          BASE_MAJOR=${BASE_MAJOR:-1}
+          BASE_MINOR=${BASE_MINOR:-0}
+          RUN_NUM=${RUN_NUMBER:-1}
+
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            SEMVER="${REF_NAME#v}"
+          elif [ -n "$INPUT_VERSION" ]; then
+            SEMVER="${INPUT_VERSION#v}"
+          else
+            # Auto-incrément à chaque exécution : ex. 1.0.6, 1.0.7...
+            SEMVER="${BASE_MAJOR}.${BASE_MINOR}.${RUN_NUM}"
+          fi
+
+          # Nettoyer d'éventuels suffixes pré-release pour versionCode entier strictement croissant
+          CLEAN_SEMVER=$(echo "$SEMVER" | sed 's/[^0-9.].*$//')
+          MAJ=$(echo "$CLEAN_SEMVER" | cut -d. -f1)
+          MIN=$(echo "$CLEAN_SEMVER" | cut -d. -f2)
+          PAT=$(echo "$CLEAN_SEMVER" | cut -d. -f3)
+          MAJ=${MAJ:-1}
+          MIN=${MIN:-0}
+          PAT=${PAT:-0}
+
+          VERSION_CODE=$(( (MAJ * 100000) + (MIN * 1000) + RUN_NUM ))
+          APP_VER="v${SEMVER}"
+
+          echo "semver=$SEMVER" >> "$GITHUB_OUTPUT"
           echo "version=$APP_VER" >> "$GITHUB_OUTPUT"
-          echo "Version détectée : $APP_VER"
+          echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "Version générée automatiquement : $APP_VER (versionCode=$VERSION_CODE, run #$RUN_NUM)"
 
       - name: Setup Java 21 Temurin (sans cache gradle)
         uses: actions/setup-java@v4
@@ -35,14 +76,21 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Installer dépendances projet & plugins Capacitor 7
+      - name: Installer dépendances projet et plugins Capacitor 7
         run: |
+          npm install --no-audit --no-fund
           npm install @capacitor/core@^7 @capacitor/cli@^7 @capacitor/android@^7 @capacitor/filesystem@^7 --no-audit --no-fund
 
-      - name: Vérifier tests, TypeScript et build web
+      - name: Vérifier tests unitaires et TypeScript
         run: |
           npm test
           npm run lint
+
+      - name: Appliquer version générée et compiler le bundle Web
+        run: |
+          npm version "${{ steps.meta.outputs.semver }}" --no-git-tag-version --allow-same-version
+          export VITE_APP_VERSION="${{ steps.meta.outputs.version }}"
+          echo "VITE_APP_VERSION=${{ steps.meta.outputs.version }}" >> "$GITHUB_ENV"
           npm run build
 
       - name: Générer et synchroniser le projet Android Capacitor
@@ -73,9 +121,8 @@ jobs:
           }
           EOF
           grep -q "android.suppressUnsupportedCompileSdk=36" android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
-          APP_RAW_VER="${{ steps.meta.outputs.version }}"
-          APP_SEMVER="${APP_RAW_VER#v}"
-          APP_VERSION_CODE=$(node -p "const p='${APP_SEMVER}'.split('.').map(n=>parseInt(n,10)||0); (p[0]*10000)+(p[1]*100)+(p[2]||0) || 1")
+          APP_SEMVER="${{ steps.meta.outputs.semver }}"
+          APP_VERSION_CODE="${{ steps.meta.outputs.version_code }}"
           APP_VERSION_CODE="$APP_VERSION_CODE" APP_SEMVER="$APP_SEMVER" python3 - << 'PY'
           import os
           import re
@@ -170,7 +217,6 @@ jobs:
           for folder, size in adaptive_fg.items():
               out_dir = os.path.join(res_root, folder)
               os.makedirs(out_dir, exist_ok=True)
-              # Plein cadre plein format pour icône adaptative nette sans bordures grises
               fg = base.resize((size, size), Image.Resampling.LANCZOS)
               fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
 
@@ -250,30 +296,48 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release-keystore.jks"
 
+      - name: Uploader l'artifact dans le run GitHub Actions (conteneur ZIP)
+        uses: actions/upload-artifact@v4
+        with:
+          name: appforge-studio-${{ steps.meta.outputs.version }}-release-signed-apk
+          path: android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
       - name: Publier l'APK direct sans ZIP (GitHub Releases)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           RELEASE_TAG="${{ steps.meta.outputs.version }}"
-          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" = "tag" ]; then
-            RELEASE_TAG="${{ github.ref_name }}"
-          fi
           APK_NAME="appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           APK_FILE="android/app/build/outputs/apk/release/$APK_NAME"
           SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
-          NOTES="APK Android Release signé ($RELEASE_TAG) — téléchargement direct sans ZIP. SHA-256 : \`$SHA256\`"
+          NOTES="APK Android Release signé ($RELEASE_TAG · build #${{ github.run_number }} · versionCode ${{ steps.meta.outputs.version_code }}) — téléchargement direct en \`.apk\` sans ZIP. SHA-256 : \`$SHA256\`"
+
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
-            gh release edit "$RELEASE_TAG" --notes "$NOTES"
+            gh release edit "$RELEASE_TAG" --title "AppForge Studio $RELEASE_TAG" --notes "$NOTES" --latest
           else
             gh release create "$RELEASE_TAG" "$APK_FILE" \
+              --target "${{ github.sha }}" \
               --title "AppForge Studio $RELEASE_TAG" \
               --notes "$NOTES" \
               --latest
           fi
+
+          # Vérification stricte que l'asset .apk est bien présent dans GitHub Releases
+          ASSET_URL=$(gh release view "$RELEASE_TAG" --json assets --jq ".assets[] | select(.name == \"$APK_NAME\") | .url")
+          if [ -z "$ASSET_URL" ]; then
+            echo "ERREUR: l'asset $APK_NAME n'a pas été retrouvé dans la release $RELEASE_TAG."
+            exit 1
+          fi
+
           DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${APK_NAME}"
           {
-            echo "### Téléchargement direct APK (sans ZIP)"
-            echo "- [$APK_NAME]($DIRECT_URL)"
+            echo "### Téléchargement direct APK sans ZIP ($RELEASE_TAG)"
+            echo "- Version générée automatiquement : \`$RELEASE_TAG\` (Android \`versionCode=${{ steps.meta.outputs.version_code }}\`)"
+            echo "- APK direct (Releases, sans ZIP) : [$APK_NAME]($DIRECT_URL)"
+            echo "- Note : la section *Artifacts* ci-dessous encapsule toujours les fichiers dans un .zip (comportement natif de GitHub Actions) ; utilisez le lien **Releases** ci-dessus pour obtenir directement le fichier \`.apk\`."
             echo "- SHA-256 : \`$SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
