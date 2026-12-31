@@ -256,7 +256,7 @@ export function DashboardView({
 
       {/* Strip unique de 4 KPIs financiers / commerciaux */}
       {canReadFinance ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <KpiCard
             label="Chiffre d’affaires net"
             value={formatMoney(k.ca, cur)}
@@ -297,7 +297,7 @@ export function DashboardView({
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <KpiCard
             label="Chiffre d’affaires net"
             value={formatMoney(k.ca, cur)}

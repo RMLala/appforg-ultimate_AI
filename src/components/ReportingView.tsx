@@ -356,32 +356,32 @@ export function ReportingView({
       </div>
 
       {/* Clickable KPI Cards with Formula Tooltips */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
         <div className="relative rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/60 transition-colors hover:border-blue-400 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-sky-950/30">
           <button
             type="button"
             onClick={() => onNavigate?.('ventes')}
-            className="block h-full w-full rounded-xl p-4 text-left"
+            className="block h-full w-full cursor-pointer rounded-xl p-2.5 text-left active:bg-blue-100/40 sm:p-4 dark:active:bg-blue-900/20"
           >
-            <div className="flex items-start justify-between gap-2 pr-7">
+            <div className="flex items-start justify-between gap-1.5 pr-6 sm:gap-2 sm:pr-7">
               <div className="min-w-0">
-                <div className="text-xs font-medium text-blue-800 dark:text-blue-300">
-                  {periodFilter === 'all' ? 'Chiffre d’affaires net' : 'CA net (période)'}
+                <div className="text-[11px] font-medium leading-tight text-blue-800 sm:text-xs dark:text-blue-300">
+                  {periodFilter === 'all' ? 'CA net' : 'CA net (période)'}
                 </div>
-                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                <div className="mt-1 truncate font-mono text-sm font-bold tabular-nums text-slate-900 sm:mt-1.5 sm:text-xl dark:text-white">
                   {formatMoney(periodCa, cur)}
                 </div>
               </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white sm:flex">
                 <TrendingUp className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-              <span>Ventes du mois : {formatMoney(kpis.ventesMois, cur)}</span>
-              <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">{periodInvoices.length} fact. →</span>
+            <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 sm:mt-2.5 sm:text-[11px] dark:text-slate-400">
+              <span className="truncate">Mois : {formatMoney(kpis.ventesMois, cur)}</span>
+              <span className="hidden shrink-0 font-mono font-semibold text-blue-700 sm:inline dark:text-blue-300">{periodInvoices.length} fact. →</span>
             </div>
           </button>
-          <div className="absolute top-2.5 right-2.5 z-10">
+          <div className="absolute top-1.5 right-1.5 z-10 sm:top-2.5 sm:right-2.5">
             <FormulaTooltip
               title="CA net (période)"
               formula="CA net = Σ (Factures de la période − Avoirs associés)"
@@ -394,27 +394,27 @@ export function ReportingView({
           <button
             type="button"
             onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('tresorerie') : onNavigate?.('ventes'))}
-            className="block h-full w-full rounded-xl p-4 text-left"
+            className="block h-full w-full cursor-pointer rounded-xl p-2.5 text-left active:bg-emerald-100/40 sm:p-4 dark:active:bg-emerald-900/20"
           >
-            <div className="flex items-start justify-between gap-2 pr-7">
+            <div className="flex items-start justify-between gap-1.5 pr-6 sm:gap-2 sm:pr-7">
               <div className="min-w-0">
-                <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
-                  {periodFilter === 'all' ? 'Encaissements confirmés' : 'Encaissements (période)'}
+                <div className="text-[11px] font-medium leading-tight text-emerald-800 sm:text-xs dark:text-emerald-300">
+                  {periodFilter === 'all' ? 'Encaissements' : 'Encaiss. (période)'}
                 </div>
-                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                <div className="mt-1 truncate font-mono text-sm font-bold tabular-nums text-emerald-700 sm:mt-1.5 sm:text-xl dark:text-emerald-300">
                   {formatMoney(periodEncaisse, cur)}
                 </div>
               </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white sm:flex">
                 <Wallet className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-              <span>Taux de recouvrement</span>
-              <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">{collectionRate} % →</span>
+            <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 sm:mt-2.5 sm:text-[11px] dark:text-slate-400">
+              <span className="truncate">Recouvrement</span>
+              <span className="shrink-0 font-mono font-semibold text-emerald-700 dark:text-emerald-300">{collectionRate} %</span>
             </div>
           </button>
-          <div className="absolute top-2.5 right-2.5 z-10">
+          <div className="absolute top-1.5 right-1.5 z-10 sm:top-2.5 sm:right-2.5">
             <FormulaTooltip
               title="Encaissements et Recouvrement"
               formula="Taux = (Paiements confirmés ÷ CA facturé net) × 100"
@@ -427,25 +427,25 @@ export function ReportingView({
           <button
             type="button"
             onClick={() => onNavigate?.('crm')}
-            className="block h-full w-full rounded-xl p-4 text-left"
+            className="block h-full w-full cursor-pointer rounded-xl p-2.5 text-left active:bg-violet-100/40 sm:p-4 dark:active:bg-violet-900/20"
           >
-            <div className="flex items-start justify-between gap-2 pr-7">
+            <div className="flex items-start justify-between gap-1.5 pr-6 sm:gap-2 sm:pr-7">
               <div className="min-w-0">
-                <div className="text-xs font-medium text-violet-800 dark:text-violet-300">Pipeline prospects et conceptions</div>
-                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-violet-800 dark:text-violet-200">
+                <div className="text-[11px] font-medium leading-tight text-violet-800 sm:text-xs dark:text-violet-300">Pipeline prospects</div>
+                <div className="mt-1 truncate font-mono text-sm font-bold tabular-nums text-violet-800 sm:mt-1.5 sm:text-xl dark:text-violet-200">
                   {formatMoney(pipelineValue, cur)}
                 </div>
               </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white sm:flex">
                 <Layers className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-              <span>{state.blueprints.length} conception(s) guidée(s)</span>
-              <span className="font-mono font-semibold text-violet-700 dark:text-violet-300">Conv. {kpis.conversionRate} % →</span>
+            <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 sm:mt-2.5 sm:text-[11px] dark:text-slate-400">
+              <span className="truncate">{state.blueprints.length} conception(s)</span>
+              <span className="shrink-0 font-mono font-semibold text-violet-700 dark:text-violet-300">{kpis.conversionRate} %</span>
             </div>
           </button>
-          <div className="absolute top-2.5 right-2.5 z-10">
+          <div className="absolute top-1.5 right-1.5 z-10 sm:top-2.5 sm:right-2.5">
             <FormulaTooltip
               title="Pipeline commercial"
               formula="Pipeline = Σ Valeurs estimées des prospects ouverts ; Conv. = (Gagnés ÷ Total prospects) × 100"
@@ -457,27 +457,27 @@ export function ReportingView({
           <button
             type="button"
             onClick={() => onNavigate?.('licences')}
-            className="block h-full w-full rounded-xl p-4 text-left"
+            className="block h-full w-full cursor-pointer rounded-xl p-2.5 text-left active:bg-amber-100/40 sm:p-4 dark:active:bg-amber-900/20"
           >
-            <div className="flex items-start justify-between gap-2 pr-7">
+            <div className="flex items-start justify-between gap-1.5 pr-6 sm:gap-2 sm:pr-7">
               <div className="min-w-0">
-                <div className="text-xs font-medium text-amber-800 dark:text-amber-300">Parc Licences AppForge V3</div>
-                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-amber-800 dark:text-amber-200">
+                <div className="text-[11px] font-medium leading-tight text-amber-800 sm:text-xs dark:text-amber-300">Licences V3</div>
+                <div className="mt-1 truncate font-mono text-sm font-bold tabular-nums text-amber-800 sm:mt-1.5 sm:text-xl dark:text-amber-200">
                   {kpis.licencesActives} actives
                 </div>
               </div>
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
+              <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white sm:flex">
                 <KeyRound className="h-4 w-4" />
               </div>
             </div>
-            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-              <span>{kpis.licencesCollab} collaboratives</span>
-              <span className="font-mono font-semibold text-amber-700 dark:text-amber-300">
-                {kpis.licencesExpirant} exp. (30 j) →
+            <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px] text-slate-600 sm:mt-2.5 sm:text-[11px] dark:text-slate-400">
+              <span className="truncate">{kpis.licencesCollab} collab.</span>
+              <span className="shrink-0 font-mono font-semibold text-amber-700 dark:text-amber-300">
+                {kpis.licencesExpirant} exp.
               </span>
             </div>
           </button>
-          <div className="absolute top-2.5 right-2.5 z-10">
+          <div className="absolute top-1.5 right-1.5 z-10 sm:top-2.5 sm:right-2.5">
             <FormulaTooltip
               title="Parc Licences V3"
               formula="Compte des licences au statut active · Alerte sur expirations ≤ 30 jours"
@@ -486,8 +486,8 @@ export function ReportingView({
         </div>
       </div>
 
-      {/* Finance & Operating Result Strip (all clickable + formulas) */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Finance and Operating Result Strip (all clickable + formulas) */}
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         <KpiCard
           label="Charges (période)"
           value={formatMoney(periodFin.chargesTotales, cur)}

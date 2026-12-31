@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -257,6 +257,15 @@ export function LicensesView({
   const [trialActiveOnly, setTrialActiveOnly] = useState(true);
   const [trialAppFilter, setTrialAppFilter] = useState('');
   const [qTrial, setQTrial] = useState('');
+  const tabsAnchorRef = useRef<HTMLDivElement | null>(null);
+  const trialSummaryRef = useRef<HTMLDivElement | null>(null);
+  const trialDetailRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToRef = (ref: React.RefObject<HTMLDivElement | null>) => {
+    setTimeout(() => {
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
   // Saved issued CF license codes on this device (for instant viewing & copying)
   const [issuedCfCodes, setIssuedCfCodes] = useState<Record<string, string>>(() => readIssuedCfCodes());
@@ -902,6 +911,7 @@ export function LicensesView({
     setLicPlanFilter(opts.plan ?? 'tous');
     setLicCloudFilter(opts.cloud ?? 'tous');
     setTab('dossiers');
+    scrollToRef(tabsAnchorRef);
   };
 
   return (
@@ -953,7 +963,7 @@ export function LicensesView({
       </div>
 
       {/* Compact Enriched Clickable KPI Grid with Formula Tooltips */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-2.5 md:grid-cols-4">
         <KpiCard
           label="Actives (local)"
           value={activeLocalCount}
@@ -979,6 +989,7 @@ export function LicensesView({
               setCfPlanFilter('tous');
               setTab('cf_licenses');
             }
+            scrollToRef(tabsAnchorRef);
           }}
         />
         <KpiCard
@@ -996,7 +1007,10 @@ export function LicensesView({
           tone={expiringCount > 0 ? 'warn' : 'neutral'}
           formula="Licences actives dont dateExpiration − aujourd’hui ≤ 30 jours."
           clickHint="Suivi →"
-          onClick={() => setTab('renewals')}
+          onClick={() => {
+            setTab('renewals');
+            scrollToRef(tabsAnchorRef);
+          }}
         />
         <KpiCard
           label="Owner / Tests / Gratuit"
@@ -1021,7 +1035,10 @@ export function LicensesView({
           sub="Politiques Cloud"
           formula="Applications déclarées sur Cloudflare Admin D1 et leurs plafonds utilisateurs/appareils."
           clickHint={workerConnected ? 'Politiques →' : 'Connexion →'}
-          onClick={() => (workerConnected ? setTab('cf_policies') : setTab('auth'))}
+          onClick={() => {
+            setTab(workerConnected ? 'cf_policies' : 'auth');
+            scrollToRef(tabsAnchorRef);
+          }}
         />
         <KpiCard
           label="Essais 7 j actifs"
@@ -1030,11 +1047,14 @@ export function LicensesView({
           tone={activeTrialsCount > 0 ? 'ok' : 'neutral'}
           formula="Essai 7 j = 168 h depuis startedAt serveur Worker (ou expirant > maintenant)."
           clickHint="Tableau →"
-          onClick={() => setTab('cf_trials')}
+          onClick={() => {
+            setTab('cf_trials');
+            scrollToRef(tabsAnchorRef);
+          }}
         />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div ref={tabsAnchorRef} className="scroll-mt-16 flex flex-wrap items-center justify-between gap-3">
         <TabBar
           active={tab}
           onChange={setTab}
@@ -1733,47 +1753,50 @@ export function LicensesView({
 
       {/* TAB 4: Trials (168h / 7 days) per Application & Usage */}
       {tab === 'cf_trials' && (
-        <div className="space-y-4">
-          {/* KPI strip essais 7j & téléchargements (cliquables + formules) */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-3 sm:space-y-4">
+          {/* KPI strip essais 7j et téléchargements (cliquables + formules) */}
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <KpiCard
               label="Essais 7j actifs"
               value={activeTrialsCount}
-              sub="En période d’essai en cours"
+              sub="En cours"
               tone="ok"
               formula="Essais dont expiresAt > maintenant (durée serveur Worker : 168 h)."
               clickHint="Actifs →"
               onClick={() => {
                 setTrialActiveOnly(true);
                 setTrialAppFilter('');
+                scrollToRef(trialSummaryRef);
               }}
             />
             <KpiCard
-              label="Total téléchargements / essais"
+              label="Total essais / télécharg."
               value={totalTrialsCount}
-              sub={`${Math.max(0, totalTrialsCount - activeTrialsCount)} terminé(s) / expiré(s)`}
+              sub={`${Math.max(0, totalTrialsCount - activeTrialsCount)} expiré(s)`}
               formula="Total = Σ Essais 7j (actifs + expirés) remontés par D1 et licences essai locales."
               clickHint="Voir tout →"
               onClick={() => {
                 setTrialActiveOnly(false);
                 setTrialAppFilter('');
+                scrollToRef(trialSummaryRef);
               }}
             />
             <KpiCard
-              label="Applications suivies"
+              label="Apps suivies"
               value={trialAppSummaries.length}
-              sub="Applications avec essai 7j"
+              sub="Avec essai 7j"
               formula="Nombre d’applications distinctes ayant au moins un téléchargement / essai."
               clickHint="Réinitialiser →"
               onClick={() => {
                 setTrialAppFilter('');
                 setQTrial('');
+                scrollToRef(trialSummaryRef);
               }}
             />
             <KpiCard
               label="Source"
               value={workerConnected ? 'D1 + Local' : 'Local'}
-              sub={workerConnected ? `${cfTrials.length} ligne(s) Worker D1` : 'Connecter Worker D1'}
+              sub={workerConnected ? `${cfTrials.length} ligne(s) D1` : 'Connecter D1'}
               formula="Fusion temps réel Cloudflare Worker D1 (/admin/trials) + dossiers locaux."
               clickHint={workerConnected ? 'Actualiser →' : 'Connecter →'}
               onClick={() => {
@@ -1783,24 +1806,24 @@ export function LicensesView({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs sm:p-3 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
               <SearchBar value={qTrial} onChange={setQTrial} placeholder="Rechercher app, Product ID, poste…" className="w-full sm:w-56" />
-              <Select aria-label="Application essai" className="h-8 text-xs sm:w-auto" value={trialAppFilter} onChange={(e) => setTrialAppFilter(e.target.value)}>
+              <Select aria-label="Application essai" className="h-9 flex-1 text-xs sm:h-8 sm:w-auto sm:flex-none" value={trialAppFilter} onChange={(e) => setTrialAppFilter(e.target.value)}>
                 <option value="">Toutes applications</option>
                 {Array.from(new Set(mergedTrials.map((t) => t.productId))).sort().map((pid) => (
                   <option key={pid} value={pid}>{pid}</option>
                 ))}
               </Select>
-              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300">
+              <label className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-700 sm:h-8 dark:border-slate-700 dark:text-slate-300">
                 <input type="checkbox" checked={trialActiveOnly} onChange={(e) => setTrialActiveOnly(e.target.checked)} />
-                <span>Essais actifs uniquement</span>
+                <span>Actifs uniquement</span>
               </label>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {workerConnected ? (
                 <Button size="sm" variant="secondary" onClick={loadCfTrialsAndUsage} disabled={cfBusy}>
-                  <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Actualiser essais D1 & quotas
+                  <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Actualiser essais D1 et quotas
                 </Button>
               ) : (
                 <Button size="sm" variant="secondary" onClick={() => setTab('auth')}>
@@ -1811,231 +1834,280 @@ export function LicensesView({
           </div>
 
           {/* Tableau récapitulatif : Essais 7j par application */}
-          <SectionCard
-            title={`Suivi des essais 7 jours par application (${trialAppSummaries.length})`}
-            subtitle={trialActiveOnly ? 'Nombre d’essais actifs, total téléchargements et dates début / expiration par application' : 'Tous les essais (actifs et expirés) regroupés par application'}
-          >
-            {trialAppSummaries.length > 0 ? (
-              <>
-                {/* Mobile cards: zero horizontal clipping */}
-                <div className="space-y-2.5 md:hidden">
-                  {trialAppSummaries.map((row) => (
-                    <div
-                      key={row.productId}
-                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{row.appName}</div>
-                            <div className="truncate font-mono text-[11px] text-slate-500">{row.productId} · {Array.from(row.sources).join(' + ')}</div>
-                          </div>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant={trialAppFilter === row.productId ? 'primary' : 'secondary'}
-                          onClick={() => setTrialAppFilter((prev) => (prev === row.productId ? '' : row.productId))}
+          <div ref={trialSummaryRef} className="scroll-mt-16">
+            <SectionCard
+              title={`Essais 7 jours par application (${trialAppSummaries.length})`}
+              subtitle={trialActiveOnly ? 'Nombre d’essais actifs, total et dates début / expiration' : 'Tous les essais (actifs et expirés) regroupés par application'}
+            >
+              {trialAppSummaries.length > 0 ? (
+                <>
+                  {/* Ultra-compact mobile rows: ~6-7 apps visible per screen */}
+                  <div className="divide-y divide-slate-200/80 md:hidden dark:divide-slate-800">
+                    {trialAppSummaries.map((row) => {
+                      const selected = trialAppFilter === row.productId;
+                      const hasDates = Boolean(row.latestStart || row.displayExpiry);
+                      return (
+                        <button
+                          key={row.productId}
+                          type="button"
+                          onClick={() => {
+                            const next = selected ? '' : row.productId;
+                            setTrialAppFilter(next);
+                            if (next) scrollToRef(trialDetailRef);
+                          }}
+                          className={`flex w-full items-center gap-2.5 px-1.5 py-2 text-left transition-colors ${
+                            selected
+                              ? 'rounded-lg bg-blue-50/80 dark:bg-blue-950/40'
+                              : 'hover:bg-slate-50 active:bg-slate-100 dark:hover:bg-slate-800/40 dark:active:bg-slate-800/70'
+                          }`}
                         >
-                          {trialAppFilter === row.productId ? 'Tout' : 'Détail'}
-                        </Button>
-                      </div>
-                      <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-2 text-xs dark:border-slate-700/80">
-                        <div>
-                          <div className="text-[11px] text-slate-500">Essais actifs / Total</div>
-                          <div className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {row.activeCount} actif(s) <span className="font-normal text-slate-500">/ {row.totalCount} total</span>
-                          </div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500">Début · Expiration</div>
-                          <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
-                            {dateFr(row.latestStart)} → <span className="text-amber-700 dark:text-amber-400">{dateFr(row.displayExpiry)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Desktop table */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[700px] text-left text-sm">
-                    <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Application / Product ID</th>
-                        <th className="px-3 py-2 font-medium">Source</th>
-                        <th className="px-3 py-2 text-right font-medium">Essais actifs</th>
-                        <th className="px-3 py-2 text-right font-medium">Total téléchargements</th>
-                        <th className="px-3 py-2 font-medium">Début le plus récent</th>
-                        <th className="px-3 py-2 font-medium">Prochaine expiration</th>
-                        <th className="px-3 py-2 text-right font-medium">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {trialAppSummaries.map((row) => (
-                        <tr key={row.productId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-2.5">
-                              <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
-                              <div>
-                                <div className="font-semibold text-slate-900 dark:text-slate-100">{row.appName}</div>
-                                <div className="font-mono text-xs text-slate-500">{row.productId}</div>
-                              </div>
+                          <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+                                {row.appName}
+                              </span>
+                              <span className="shrink-0 whitespace-nowrap font-mono text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {row.activeCount} actif{row.activeCount > 1 ? 's' : ''}
+                                <span className="font-normal text-slate-400"> / {row.totalCount}</span>
+                              </span>
                             </div>
-                          </td>
-                          <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
-                            {Array.from(row.sources).join(' + ')}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {row.activeCount}
-                          </td>
-                          <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
-                            {row.totalCount}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
-                            {dateFr(row.latestStart)}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium text-amber-700 dark:text-amber-400">
-                            {dateFr(row.displayExpiry)}
-                          </td>
-                          <td className="px-3 py-2.5 text-right">
-                            <Button
-                              size="sm"
-                              variant={trialAppFilter === row.productId ? 'primary' : 'ghost'}
-                              onClick={() => setTrialAppFilter((prev) => (prev === row.productId ? '' : row.productId))}
-                            >
-                              {trialAppFilter === row.productId ? 'Tout afficher' : 'Voir détail'}
-                            </Button>
-                          </td>
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
+                              <span className="min-w-0 truncate font-mono text-slate-500">
+                                {hasDates ? (
+                                  <>
+                                    {dateFr(row.latestStart)} → <span className="text-amber-700 dark:text-amber-400">{dateFr(row.displayExpiry)}</span>
+                                  </>
+                                ) : (
+                                  <span className="text-slate-400">Date non fournie par D1</span>
+                                )}
+                              </span>
+                              <span className="shrink-0 font-medium text-blue-600 dark:text-blue-400">
+                                {selected ? 'Filtre actif' : 'Détail →'}
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop table */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[700px] text-left text-sm">
+                      <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Application / Product ID</th>
+                          <th className="px-3 py-2 font-medium">Source</th>
+                          <th className="px-3 py-2 text-right font-medium">Essais actifs</th>
+                          <th className="px-3 py-2 text-right font-medium">Total téléchargements</th>
+                          <th className="px-3 py-2 font-medium">Début le plus récent</th>
+                          <th className="px-3 py-2 font-medium">Prochaine expiration</th>
+                          <th className="px-3 py-2 text-right font-medium">Action</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {workerConnected
-                  ? 'Aucun essai 7 jours actif trouvé pour ce filtre.'
-                  : 'Connectez le Worker Cloudflare pour charger les essais 7 j serveur (168 h) ou créez un dossier local essai 7 j.'}
-              </p>
-            )}
-          </SectionCard>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {trialAppSummaries.map((row) => {
+                          const selected = trialAppFilter === row.productId;
+                          return (
+                            <tr
+                              key={row.productId}
+                              onClick={() => {
+                                const next = selected ? '' : row.productId;
+                                setTrialAppFilter(next);
+                                if (next) scrollToRef(trialDetailRef);
+                              }}
+                              className={`cursor-pointer transition-colors ${
+                                selected ? 'bg-blue-50/60 dark:bg-blue-950/30' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <td className="px-3 py-2.5">
+                                <div className="flex items-center gap-2.5">
+                                  <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
+                                  <div>
+                                    <div className="font-semibold text-slate-900 dark:text-slate-100">{row.appName}</div>
+                                    <div className="font-mono text-xs text-slate-500">{row.productId}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                                {Array.from(row.sources).join(' + ')}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {row.activeCount}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
+                                {row.totalCount}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
+                                {row.latestStart ? dateFr(row.latestStart) : <span className="text-slate-400">Non fourni</span>}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium text-amber-700 dark:text-amber-400">
+                                {row.displayExpiry ? dateFr(row.displayExpiry) : <span className="font-normal text-slate-400">Non fourni</span>}
+                              </td>
+                              <td className="px-3 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                <Button
+                                  size="sm"
+                                  variant={selected ? 'primary' : 'ghost'}
+                                  onClick={() => {
+                                    const next = selected ? '' : row.productId;
+                                    setTrialAppFilter(next);
+                                    if (next) scrollToRef(trialDetailRef);
+                                  }}
+                                >
+                                  {selected ? 'Tout afficher' : 'Voir détail'}
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {workerConnected
+                    ? 'Aucun essai 7 jours actif trouvé pour ce filtre.'
+                    : 'Connectez le Worker Cloudflare pour charger les essais 7 j serveur (168 h) ou créez un dossier local essai 7 j.'}
+                </p>
+              )}
+            </SectionCard>
+          </div>
 
           {/* Tableau détaillé des essais 7j */}
-          <SectionCard
-            title={`Détail des téléchargements & essais 7 jours (${filteredTrials.length})`}
-            subtitle="Dates de début, expiration exacte et temps restant par installation"
-          >
-            {filteredTrials.length > 0 ? (
-              <>
-                {/* Mobile cards: full visibility of app, device, start & expiry */}
-                <div className="space-y-2.5 md:hidden">
-                  {filteredTrials.map((tr) => (
-                    <div
-                      key={tr.key}
-                      className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <ProductIcon icon={tr.productIcon} category={tr.productCategory} name={tr.appName} productId={tr.productId} size="sm" />
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
-                            <div className="truncate font-mono text-[11px] text-slate-500">{tr.productId} · {tr.holderOrDevice}</div>
-                          </div>
-                        </div>
-                        <StatusLabel label={tr.status} />
-                      </div>
-                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2 text-xs dark:border-slate-800">
-                        <div>
-                          <div className="text-[11px] text-slate-500">Début</div>
-                          <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">{dateFr(tr.startedAt)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500">Expire</div>
-                          <div className="font-mono tabular-nums font-medium text-amber-700 dark:text-amber-400">{dateFr(tr.expiresAt)}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px] text-slate-500">Restant</div>
-                          <div className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{tr.remainingLabel}</div>
-                        </div>
-                      </div>
-                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                        <span>{tr.durationLabel}{tr.count > 1 ? ` · ${tr.count} essai(s)` : ''}</span>
-                        <span>{tr.source}</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Desktop table */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[760px] text-left text-sm">
-                    <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                      <tr>
-                        <th className="px-3 py-2 font-medium">Application / Product ID</th>
-                        <th className="px-3 py-2 font-medium">Poste / Installation</th>
-                        <th className="px-3 py-2 font-medium">Durée</th>
-                        <th className="px-3 py-2 font-medium">Date début</th>
-                        <th className="px-3 py-2 font-medium">Date expiration</th>
-                        <th className="px-3 py-2 font-medium">Temps restant</th>
-                        <th className="px-3 py-2 font-medium">Statut & Source</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {filteredTrials.map((tr) => (
-                        <tr key={tr.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-2.5">
+          <div ref={trialDetailRef} className="scroll-mt-16">
+            <SectionCard
+              title={`Détail des téléchargements et essais 7 jours (${filteredTrials.length})`}
+              subtitle="Dates de début, expiration exacte et temps restant par installation"
+              action={
+                trialAppFilter ? (
+                  <Button size="sm" variant="secondary" onClick={() => setTrialAppFilter('')}>
+                    Filtre : {trialAppFilter} × Tout voir
+                  </Button>
+                ) : undefined
+              }
+            >
+              {filteredTrials.length > 0 ? (
+                <>
+                  {/* Compact mobile rows */}
+                  <div className="divide-y divide-slate-200/80 md:hidden dark:divide-slate-800">
+                    {filteredTrials.map((tr) => {
+                      const hasDates = Boolean(tr.startedAt || tr.expiresAt);
+                      return (
+                        <div key={tr.key} className="py-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
                               <ProductIcon icon={tr.productIcon} category={tr.productCategory} name={tr.appName} productId={tr.productId} size="sm" />
-                              <div>
-                                <div className="font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
-                                <div className="font-mono text-xs text-slate-500">{tr.productId}</div>
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
+                                <div className="truncate text-[11px] text-slate-500">{tr.holderOrDevice}</div>
                               </div>
                             </div>
-                          </td>
-                          <td className="px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300">
-                            {tr.holderOrDevice}
-                            {tr.count > 1 && <span className="ml-1.5 font-mono text-slate-500">({tr.count})</span>}
-                          </td>
-                          <td className="px-3 py-2.5 text-xs font-medium">{tr.durationLabel}</td>
-                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
-                            {dateFr(tr.startedAt)}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium">
-                            {dateFr(tr.expiresAt)}
-                          </td>
-                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
-                            {tr.remainingLabel}
-                          </td>
-                          <td className="px-3 py-2.5">
-                            <StatusLabel label={tr.status} />
-                            <div className="mt-0.5 text-[10px] text-slate-500">{tr.source}</div>
-                          </td>
+                            <div className="shrink-0 text-right">
+                              <StatusLabel label={tr.status} />
+                              <div className="font-mono text-[10px] tabular-nums text-emerald-700 dark:text-emerald-400">{tr.remainingLabel}</div>
+                            </div>
+                          </div>
+                          <div className="mt-1 flex items-center justify-between gap-2 pl-9 text-[11px]">
+                            <span className="min-w-0 truncate font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                              {hasDates ? (
+                                <>
+                                  {dateFr(tr.startedAt)} → <span className="text-amber-700 dark:text-amber-400">{dateFr(tr.expiresAt)}</span>
+                                </>
+                              ) : (
+                                <span className="text-slate-400">Dates non transmises par D1</span>
+                              )}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-slate-400">{tr.source}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Desktop table */}
+                  <div className="hidden overflow-x-auto md:block">
+                    <table className="w-full min-w-[760px] text-left text-sm">
+                      <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                        <tr>
+                          <th className="px-3 py-2 font-medium">Application / Product ID</th>
+                          <th className="px-3 py-2 font-medium">Poste / Installation</th>
+                          <th className="px-3 py-2 font-medium">Durée</th>
+                          <th className="px-3 py-2 font-medium">Date début</th>
+                          <th className="px-3 py-2 font-medium">Date expiration</th>
+                          <th className="px-3 py-2 font-medium">Temps restant</th>
+                          <th className="px-3 py-2 font-medium">Statut et Source</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            ) : (
-              <EmptyState
-                title="Aucun essai 7 jours affiché"
-                description={trialActiveOnly ? 'Décochez « Essais actifs uniquement » pour consulter les essais expirés ou cliquez sur Actualiser essais D1.' : 'Aucun essai enregistré sur le Worker ou en local.'}
-              />
-            )}
-          </SectionCard>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {filteredTrials.map((tr) => (
+                          <tr key={tr.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2.5">
+                                <ProductIcon icon={tr.productIcon} category={tr.productCategory} name={tr.appName} productId={tr.productId} size="sm" />
+                                <div>
+                                  <div className="font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
+                                  <div className="font-mono text-xs text-slate-500">{tr.productId}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300">
+                              {tr.holderOrDevice}
+                              {tr.count > 1 && <span className="ml-1.5 font-mono text-slate-500">({tr.count})</span>}
+                            </td>
+                            <td className="px-3 py-2.5 text-xs font-medium">{tr.durationLabel}</td>
+                            <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
+                              {tr.startedAt ? dateFr(tr.startedAt) : <span className="text-slate-400">Non fourni</span>}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium">
+                              {tr.expiresAt ? dateFr(tr.expiresAt) : <span className="font-normal text-slate-400">Non fourni</span>}
+                            </td>
+                            <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {tr.remainingLabel}
+                            </td>
+                            <td className="px-3 py-2.5">
+                              <StatusLabel label={tr.status} />
+                              <div className="mt-0.5 text-[10px] text-slate-500">{tr.source}</div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <EmptyState
+                  title="Aucun essai 7 jours affiché"
+                  description={trialActiveOnly ? 'Décochez « Actifs uniquement » pour consulter les essais expirés ou cliquez sur Actualiser essais D1.' : 'Aucun essai enregistré sur le Worker ou en local.'}
+                />
+              )}
+            </SectionCard>
+          </div>
+
+          {cfTrials.length > 0 && cfTrials.some((t) => !t.startedAt || !t.expiresAt) && (
+            <details className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 text-xs dark:border-amber-900/50 dark:bg-amber-950/20">
+              <summary className="cursor-pointer font-semibold text-amber-800 dark:text-amber-300">
+                Diagnostic Worker D1 : certaines dates ne sont pas renvoyées par /admin/trials
+              </summary>
+              <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-400">
+                Champs détectés sur le premier enregistrement reçu du Worker Cloudflare :
+              </p>
+              <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-white p-2.5 font-mono text-[11px] text-slate-800 dark:bg-slate-900 dark:text-slate-200">
+                {JSON.stringify(cfTrials[0], null, 2)}
+              </pre>
+            </details>
+          )}
 
           {cfUsage && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <SectionCard title="Usage journalier (brut D1)">
-                <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
+                <pre className="max-h-56 overflow-auto rounded-lg bg-slate-50 p-2.5 font-mono text-[11px] dark:bg-slate-800/60">
                   {JSON.stringify(cfUsage.usage, null, 2)}
                 </pre>
               </SectionCard>
               <SectionCard title="Quotas configurés (brut D1)">
-                <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
+                <pre className="max-h-56 overflow-auto rounded-lg bg-slate-50 p-2.5 font-mono text-[11px] dark:bg-slate-800/60">
                   {JSON.stringify(cfUsage.quotas, null, 2)}
                 </pre>
               </SectionCard>

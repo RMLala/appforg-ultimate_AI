@@ -168,13 +168,13 @@ export function SectionCard({
 }) {
   return (
     <section
-      className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 ${className}`}
+      className={`rounded-xl border border-slate-200 bg-white p-3 sm:p-5 dark:border-slate-800 dark:bg-slate-900 ${className}`}
     >
       {(title || action) && (
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            {title && <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-2.5 sm:mb-4 sm:gap-3">
+          <div className="min-w-0">
+            {title && <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">{title}</h2>}
+            {subtitle && <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>}
           </div>
           {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
         </div>
@@ -314,13 +314,15 @@ export function KpiCard({
 
   const body = (
     <>
-      <div className={`text-xs font-medium text-slate-500 dark:text-slate-400 ${formula ? 'pr-7' : ''}`}>{label}</div>
-      <div className={`mt-1.5 font-mono text-base font-semibold tabular-nums sm:text-lg ${toneClass}`}>{value}</div>
+      <div className={`text-[11px] font-medium leading-tight text-slate-500 sm:text-xs dark:text-slate-400 ${formula ? 'pr-6' : ''}`}>
+        {label}
+      </div>
+      <div className={`mt-1 truncate font-mono text-sm font-semibold tabular-nums sm:mt-1.5 sm:text-lg ${toneClass}`}>{value}</div>
       {(sub || onClick) && (
-        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+        <div className="mt-1 flex items-center justify-between gap-1.5 text-[10px] text-slate-500 sm:text-xs dark:text-slate-400">
           <span className="min-w-0 truncate">{sub || ''}</span>
           {onClick && (
-            <span className="shrink-0 font-medium text-blue-600 dark:text-blue-400">
+            <span className="hidden shrink-0 font-medium text-blue-600 sm:inline dark:text-blue-400">
               {clickHint || 'Ouvrir →'}
             </span>
           )}
@@ -335,15 +337,15 @@ export function KpiCard({
         <button
           type="button"
           onClick={onClick}
-          className="block h-full w-full rounded-xl p-3.5 text-left active:scale-[0.99] sm:p-4"
+          className="block h-full w-full cursor-pointer rounded-xl p-2.5 text-left transition-colors active:bg-slate-100/80 sm:p-4 dark:active:bg-slate-800/70"
         >
           {body}
         </button>
       ) : (
-        <div className="p-3.5 sm:p-4">{body}</div>
+        <div className="p-2.5 sm:p-4">{body}</div>
       )}
       {formula && (
-        <div className="absolute top-2.5 right-2.5 z-10">
+        <div className="absolute top-1.5 right-1.5 z-10 sm:top-2.5 sm:right-2.5">
           <FormulaTooltip title={formulaTitle || label} formula={formula} note={formulaNote} />
         </div>
       )}

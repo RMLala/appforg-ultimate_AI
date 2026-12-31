@@ -288,47 +288,180 @@ export function normalizeCfTrial(raw: unknown): CfTrial {
   const nestedTrial = asRecord(base.trial);
   const nestedMeta = asRecord(base.meta);
   const nestedData = asRecord(base.data);
-  const obj: Record<string, unknown> = { ...nestedMeta, ...nestedData, ...nestedTrial, ...base };
+  const nestedRecord = asRecord(base.record);
+  const nestedRow = asRecord(base.row);
+  const nestedInstall = asRecord(base.installation);
+  const nestedDevice = asRecord(base.device);
+  const nestedPayload = asRecord(base.payload);
+  const nestedInfo = asRecord(base.info);
+  const obj: Record<string, unknown> = {
+    ...nestedInfo,
+    ...nestedPayload,
+    ...nestedDevice,
+    ...nestedInstall,
+    ...nestedRow,
+    ...nestedRecord,
+    ...nestedMeta,
+    ...nestedData,
+    ...nestedTrial,
+    ...base,
+  };
+
+  const tryParseAnyDate = (val: unknown): string => {
+    if (typeof val === 'number' && Number.isFinite(val) && val > 1e9 && val < 4e12) {
+      const ms = val < 1e12 ? val * 1000 : val;
+      const dt = new Date(ms);
+      if (!Number.isNaN(dt.getTime()) && dt.getUTCFullYear() >= 2020 && dt.getUTCFullYear() <= 2100) {
+        return dt.toISOString();
+      }
+    }
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (!s) return '';
+      if (/^\d{10,13}$/.test(s)) {
+        const num = Number(s);
+        const ms = num < 1e12 ? num * 1000 : num;
+        const dt = new Date(ms);
+        if (!Number.isNaN(dt.getTime()) && dt.getUTCFullYear() >= 2020 && dt.getUTCFullYear() <= 2100) {
+          return dt.toISOString();
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?/.test(s)) {
+        const isoCandidate = `${s.replace(' ', 'T')}${s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s) ? '' : 'Z'}`;
+        const dt = new Date(isoCandidate);
+        if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+      }
+      if (/^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s))) {
+        return s;
+      }
+      const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+      if (dmy) {
+        return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+      }
+    }
+    return '';
+  };
 
   let startedAt = parseIsoDateVal(
     obj,
     'startedAt',
     'started_at',
+    'startsAt',
+    'starts_at',
     'trialStartedAt',
     'trial_started_at',
+    'trialStartsAt',
+    'trial_starts_at',
+    'trialStart',
+    'trial_start',
+    'trialFrom',
+    'trial_from',
     'startAt',
     'start_at',
     'startDate',
     'start_date',
+    'startedMs',
+    'started_ms',
+    'startMs',
+    'start_ms',
+    'beginsAt',
+    'begins_at',
+    'dateDebut',
+    'date_debut',
+    'debut',
     'activatedAt',
     'activated_at',
+    'downloadedAt',
+    'downloaded_at',
+    'installedAt',
+    'installed_at',
+    'registeredAt',
+    'registered_at',
+    'firstLaunchAt',
+    'first_launch_at',
     'firstSeenAt',
     'first_seen_at',
     'createdAt',
     'created_at',
     'issuedAt',
-    'issued_at'
+    'issued_at',
+    'timestamp',
+    'ts',
+    'date'
   );
   let expiresAt = parseIsoDateVal(
     obj,
     'expiresAt',
     'expires_at',
+    'expiryAt',
+    'expiry_at',
+    'expiryDate',
+    'expiry_date',
+    'expiresMs',
+    'expires_ms',
     'trialExpiresAt',
     'trial_expires_at',
+    'trialEndsAt',
+    'trial_ends_at',
+    'trialEnd',
+    'trial_end',
+    'trialUntil',
+    'trial_until',
     'expireAt',
     'expire_at',
     'endAt',
     'end_at',
+    'endsAt',
+    'ends_at',
     'endDate',
     'end_date',
+    'endMs',
+    'end_ms',
+    'dateFin',
+    'date_fin',
+    'fin',
     'validUntil',
     'valid_until',
+    'validTo',
+    'valid_to',
     'expires'
   );
+
+  // Heuristic fallback scan for unexpected Worker key names (never fabricates dates)
+  if (!startedAt || !expiresAt) {
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === null || v === undefined || typeof v === 'object') continue;
+      const lower = k.toLowerCase();
+      if (!startedAt && /(start|begin|first|install|download|launch|creat|regist|activ|debut|from)/.test(lower) && !/expir|end|until/.test(lower)) {
+        const candidate = tryParseAnyDate(v);
+        if (candidate) startedAt = candidate;
+      }
+      if (!expiresAt && /(expir|end|until|valid|fin|stop|term)/.test(lower)) {
+        const candidate = tryParseAnyDate(v);
+        if (candidate) expiresAt = candidate;
+      }
+    }
+  }
+
+  // Last-resort start fallback: lastSeenAt / updatedAt only if key explicitly looks like a valid date
+  if (!startedAt && !expiresAt) {
+    const seen = parseIsoDateVal(obj, 'lastSeenAt', 'last_seen_at', 'updatedAt', 'updated_at');
+    if (seen) startedAt = seen;
+  }
 
   const durationHours = optNumVal(obj, 'durationHours', 'duration_hours', 'trialHours', 'trial_hours');
   const durationDays = optNumVal(obj, 'durationDays', 'duration_days', 'trialDays', 'trial_days');
   const hoursSpan = durationHours && durationHours > 0 ? durationHours : durationDays && durationDays > 0 ? durationDays * 24 : 168;
+
+  // Support explicit remaining time returned by Worker
+  if (!expiresAt) {
+    const remHours = optNumVal(obj, 'remainingHours', 'remaining_hours', 'hoursRemaining', 'hours_remaining', 'hoursLeft', 'hours_left');
+    const remDays = optNumVal(obj, 'remainingDays', 'remaining_days', 'daysRemaining', 'days_remaining', 'daysLeft', 'days_left');
+    const remMs = remHours !== undefined ? remHours * 3600000 : remDays !== undefined ? remDays * 86400000 : NaN;
+    if (Number.isFinite(remMs) && remMs >= 0) {
+      expiresAt = new Date(Date.now() + remMs).toISOString();
+    }
+  }
 
   if (startedAt && !expiresAt) {
     const startMs = Date.parse(startedAt);
@@ -348,17 +481,22 @@ export function normalizeCfTrial(raw: unknown): CfTrial {
     'trial_count',
     'activeCount',
     'active_count',
+    'activeTrials',
+    'active_trials',
     'count',
     'totalTrials',
     'total_trials',
     'downloads',
     'downloadCount',
-    'download_count'
+    'download_count',
+    'installations',
+    'installationCount',
+    'installation_count'
   );
 
   return {
     ...obj,
-    productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id').toUpperCase(),
+    productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id', 'code', 'product').toUpperCase(),
     installationHash:
       strVal(
         obj,

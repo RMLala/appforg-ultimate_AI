@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -187,6 +187,15 @@ export function FinanceView({
 
   const [tab, setTab] = useState<FinanceTab>(() => resolveFinanceTab(initialTab));
   const [period, setPeriod] = useState<PeriodPreset>('6m');
+  const tabAnchorRef = useRef<HTMLDivElement | null>(null);
+  const debtsListRef = useRef<HTMLDivElement | null>(null);
+
+  const selectTabAndScroll = (next: FinanceTab) => {
+    setTab(next);
+    setTimeout(() => {
+      tabAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
   // Charges filters
   const [qExp, setQExp] = useState('');
@@ -549,43 +558,43 @@ export function FinanceView({
 
       {/* Top 4 KPI strip */}
       {canReadFinance && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <KpiCard
-            label="Trésorerie nette disponible"
+            label="Trésorerie nette"
             value={formatMoney(summary.tresorerieTotale, cur)}
-            sub={`Flux période : ${summary.fluxNetPeriode >= 0 ? '+' : ''}${formatMoney(summary.fluxNetPeriode, cur)}`}
+            sub={`Flux : ${summary.fluxNetPeriode >= 0 ? '+' : ''}${formatMoney(summary.fluxNetPeriode, cur)}`}
             tone={summary.tresorerieTotale >= 0 ? 'ok' : 'bad'}
-            onClick={() => setTab('tresorerie')}
+            onClick={() => selectTabAndScroll('tresorerie')}
             formulaTitle="Trésorerie nette disponible"
             formula="(Encaissements clients confirmés + Apports manuels) − (Charges payées + Dettes remboursées + Retraits)"
             formulaNote="Cliquez sur la carte pour ouvrir le journal par compte/caisse."
           />
           <KpiCard
-            label="Résultat net (exploitation)"
+            label="Résultat net"
             value={`${summary.resultatExploitation >= 0 ? '+' : ''}${formatMoney(summary.resultatExploitation, cur)}`}
-            sub={`Marge ${summary.margeNettePct.toFixed(1)} % · Cash : ${formatMoney(summary.resultatTresorerie, cur)}`}
+            sub={`Marge ${summary.margeNettePct.toFixed(1)} %`}
             tone={summary.resultatExploitation > 0 ? 'ok' : summary.resultatExploitation < 0 ? 'bad' : 'neutral'}
-            onClick={() => setTab('resultat')}
+            onClick={() => selectTabAndScroll('resultat')}
             formulaTitle="Résultat net et Marge nette"
             formula="Résultat = CA facturé net (Factures − Avoirs) − Charges engagées · Marge % = (Résultat ÷ CA) × 100"
             formulaNote="Le résultat cash compare uniquement les encaissements confirmés et les décaissements effectifs."
           />
           <KpiCard
-            label="Charges engagées (période)"
+            label="Charges engagées"
             value={formatMoney(summary.chargesTotales, cur)}
-            sub={`Payées : ${formatMoney(summary.chargesPayees, cur)} · À payer : ${formatMoney(summary.chargesAPayer, cur)}`}
+            sub={`Payées : ${formatMoney(summary.chargesPayees, cur)}`}
             tone={summary.chargesAPayer > 0 ? 'warn' : 'neutral'}
-            onClick={() => setTab('charges')}
+            onClick={() => selectTabAndScroll('charges')}
             formulaTitle="Charges engagées et affectation apps"
             formula="Total = Charges directes 1 App + Charges partagées Toutes apps + Multi-apps + Frais généraux"
             formulaNote="Les charges Cloudflare/serveur en mode « Toutes les apps » sont réparties équitablement entre chaque application active."
           />
           <KpiCard
-            label="Créances moins Dettes"
+            label="Créances − Dettes"
             value={formatMoney(summary.creancesClients - summary.dettesTotales, cur)}
-            sub={`Créances ${formatMoney(summary.creancesClients, cur)} · Dettes ${formatMoney(summary.dettesTotales, cur)}`}
+            sub={`C: ${formatMoney(summary.creancesClients, cur)} · D: ${formatMoney(summary.dettesTotales, cur)}`}
             tone={summary.dettesEchues > 0 || summary.creancesEchues > 0 ? 'warn' : 'neutral'}
-            onClick={() => setTab('creances_dettes')}
+            onClick={() => selectTabAndScroll('creances_dettes')}
             formulaTitle="Balance Créances / Dettes"
             formula="Solde = Factures clients restant dues − (Charges impayées + Emprunts et dettes restantes)"
             formulaNote="Cliquez pour régler une dette ou relancer une créance échue."
@@ -593,6 +602,7 @@ export function FinanceView({
         </div>
       )}
 
+      <div ref={tabAnchorRef} className="scroll-mt-16">
       <TabBar
         active={tab}
         onChange={setTab}
@@ -612,6 +622,7 @@ export function FinanceView({
           ...(canReadReporting || canReadFinance ? [{ id: 'bi' as const, label: 'Analyses BI' }] : []),
         ]}
       />
+      </div>
 
       {/* TAB 1: Compte de Résultat et Vue globale */}
       {tab === 'resultat' && (
@@ -1258,18 +1269,18 @@ export function FinanceView({
             }
           >
             {summary.comptesTresorerie.length > 0 ? (
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-3">
                 {summary.comptesTresorerie.map((acc) => (
-                  <div key={acc.account} className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-                    <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{acc.account}</div>
+                  <div key={acc.account} className="rounded-xl border border-slate-200 p-2.5 sm:p-3.5 dark:border-slate-800">
+                    <div className="truncate text-[11px] font-medium text-slate-500 sm:text-xs dark:text-slate-400">{acc.account}</div>
                     <div
-                      className={`mt-1 font-mono text-lg font-bold tabular-nums ${
+                      className={`mt-1 truncate font-mono text-sm font-bold tabular-nums sm:text-lg ${
                         acc.balance >= 0 ? 'text-slate-900 dark:text-slate-100' : 'text-rose-700 dark:text-rose-400'
                       }`}
                     >
                       {formatMoney(acc.balance, cur)}
                     </div>
-                    <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500">
+                    <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono tabular-nums text-slate-500 sm:mt-1.5 sm:text-[11px]">
                       <span className="text-emerald-700 dark:text-emerald-400">+ {formatMoney(acc.inflows, cur)}</span>
                       <span className="text-rose-700 dark:text-rose-400">− {formatMoney(acc.outflows, cur)}</span>
                     </div>
@@ -1393,15 +1404,15 @@ export function FinanceView({
 
       {/* TAB 4: Créances et Dettes */}
       {tab === 'creances_dettes' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="space-y-4 sm:space-y-5">
+          <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
             <KpiCard
-              label="Créances clients (à encaisser)"
+              label="Créances clients"
               value={formatMoney(summary.creancesClients, cur)}
               sub={
                 summary.creancesEchues > 0
-                  ? `Dont échues : ${formatMoney(summary.creancesEchues, cur)} · Touchez pour filtrer`
-                  : 'Aucune facture échue'
+                  ? `Échues : ${formatMoney(summary.creancesEchues, cur)}`
+                  : 'Aucune échue'
               }
               tone={summary.creancesEchues > 0 ? 'warn' : 'ok'}
               onClick={() => setReceivablesFilter((prev) => (prev === 'overdue' ? 'all' : 'overdue'))}
@@ -1409,39 +1420,42 @@ export function FinanceView({
               formula="Somme des soldes restant dus (Net − Paiements confirmés) sur factures émises"
             />
             <KpiCard
-              label="Dettes fournisseurs et charges"
+              label="Dettes et charges"
               value={formatMoney(summary.dettesFournisseursCharges, cur)}
-              sub="Charges à payer ou partielles"
+              sub="À payer / partielles"
               tone={summary.dettesFournisseursCharges > 0 ? 'warn' : 'neutral'}
               onClick={() => {
                 setExpStatusFilter('à payer');
-                setTab('charges');
+                selectTabAndScroll('charges');
               }}
               formulaTitle="Dettes fournisseurs et charges"
               formula="Somme des (Montant charge − Déjà payé) sur toutes les charges non soldées"
             />
             <KpiCard
-              label="Emprunts et autres dettes"
+              label="Emprunts / dettes"
               value={formatMoney(summary.dettesFinancieres, cur)}
-              sub={summary.dettesEchues > 0 ? `Échues : ${formatMoney(summary.dettesEchues, cur)}` : 'À jour · + Nouvelle dette'}
+              sub={summary.dettesEchues > 0 ? `Échues : ${formatMoney(summary.dettesEchues, cur)}` : canWrite ? '+ Nouvelle dette' : 'Voir la liste'}
               tone={summary.dettesEchues > 0 ? 'bad' : 'neutral'}
-              onClick={() => (canWrite ? setDebtModal(true) : undefined)}
+              onClick={() => {
+                if (canWrite) setDebtModal(true);
+                else debtsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
               formulaTitle="Emprunts et autres dettes"
               formula="Somme des (Principal − Remboursé) sur les dettes et engagements saisis"
             />
             <KpiCard
-              label="Position nette globale"
+              label="Position nette"
               value={formatMoney(summary.situationNetteCourante, cur)}
               sub="Tréso + Créances − Dettes"
               tone={summary.situationNetteCourante >= 0 ? 'ok' : 'bad'}
-              onClick={() => setTab('bi')}
+              onClick={() => selectTabAndScroll('bi')}
               formulaTitle="Position nette globale"
               formula="Trésorerie disponible + Créances clients − (Charges à payer + Emprunts et dettes)"
               formulaNote="Mesure votre solvabilité nette immédiate et à court terme."
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div ref={debtsListRef} className="scroll-mt-16 grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-5">
             {/* Créances clients */}
             <SectionCard
               title={`Créances clients (${
