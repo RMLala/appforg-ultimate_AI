@@ -1,4 +1,4 @@
-name: Android Release APK (API 24-36)
+name: Android Release APK (API 24-35 compatible Android 7-16)
 
 on:
   workflow_dispatch:
@@ -57,10 +57,8 @@ jobs:
           CLEAN_SEMVER=$(echo "$SEMVER" | sed 's/[^0-9.].*$//')
           MAJ=$(echo "$CLEAN_SEMVER" | cut -d. -f1)
           MIN=$(echo "$CLEAN_SEMVER" | cut -d. -f2)
-          PAT=$(echo "$CLEAN_SEMVER" | cut -d. -f3)
           MAJ=${MAJ:-1}
           MIN=${MIN:-0}
-          PAT=${PAT:-0}
 
           VERSION_CODE=$(( (MAJ * 100000) + (MIN * 1000) + RUN_NUM ))
           APP_VER="v${SEMVER}"
@@ -100,13 +98,13 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configurer SDK Android API 24 -> 36, version, permissions et signature Gradle
+      - name: Configurer SDK Android API 24 -> 35 (officiel Capacitor 7), version, permissions et signature Gradle
         run: |
           cat > android/variables.gradle << 'EOF'
           ext {
               minSdkVersion = 24
-              compileSdkVersion = 36
-              targetSdkVersion = 36
+              compileSdkVersion = 35
+              targetSdkVersion = 35
               androidxActivityVersion = '1.9.2'
               androidxAppCompatVersion = '1.7.0'
               androidxCoordinatorLayoutVersion = '1.2.0'
@@ -120,7 +118,7 @@ jobs:
               cordovaAndroidVersion = '10.1.1'
           }
           EOF
-          grep -q "android.suppressUnsupportedCompileSdk=36" android/gradle.properties || echo "android.suppressUnsupportedCompileSdk=36" >> android/gradle.properties
+
           APP_SEMVER="${{ steps.meta.outputs.semver }}"
           APP_VERSION_CODE="${{ steps.meta.outputs.version_code }}"
           APP_VERSION_CODE="$APP_VERSION_CODE" APP_SEMVER="$APP_SEMVER" python3 - << 'PY'
@@ -132,14 +130,19 @@ jobs:
           gradle_path = "android/app/build.gradle"
           with open(gradle_path, "r", encoding="utf-8") as f:
               g = f.read()
+
+          # Forcer versionCode, versionName, applicationId et namespace cohérents
           g = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', g, count=1)
           g = re.sub(r'versionName\s+"[^"]*"', f'versionName "{version_name}"', g, count=1)
+          g = re.sub(r'applicationId\s+"[^"]*"', 'applicationId "com.appforge.studiobusiness"', g, count=1)
+          g = re.sub(r'namespace\s+"[^"]*"', 'namespace "com.appforge.studiobusiness"', g, count=1)
 
           if "signingConfigs" not in g:
               signing_block = """    signingConfigs {
                   release {
-                      if (System.getenv("RELEASE_KEYSTORE_PATH")) {
-                          storeFile file(System.getenv("RELEASE_KEYSTORE_PATH"))
+                      def ksPath = System.getenv("RELEASE_KEYSTORE_PATH")?.trim()
+                      if (ksPath) {
+                          storeFile file(ksPath)
                           storePassword System.getenv("KEYSTORE_PASSWORD")
                           keyAlias System.getenv("KEY_ALIAS")
                           keyPassword System.getenv("KEY_PASSWORD")
@@ -151,6 +154,8 @@ jobs:
               }
               buildTypes {
                   release {
+                      debuggable false
+                      jniDebuggable false
                       signingConfig signingConfigs.release"""
               g_new = re.sub(
                   r'buildTypes\s*\{\s*release\s*\{',
@@ -259,37 +264,74 @@ jobs:
           fi
           export RELEASE_KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
           printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RELEASE_KEYSTORE_PATH"
+          keytool -list -keystore "$RELEASE_KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | head -n 10
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew clean assembleRelease --no-daemon
           cd ..
           OUT_DIR="android/app/build/outputs/apk/release"
           ls -lh "$OUT_DIR"
           BUILT_APK="$OUT_DIR/app-release.apk"
           if [ ! -f "$BUILT_APK" ]; then
-            echo "app-release.apk introuvable après assembleRelease"
+            echo "ERREUR: app-release.apk introuvable (build non signé ?)."
             exit 1
           fi
           SIGNED_APK="$OUT_DIR/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           cp "$BUILT_APK" "$SIGNED_APK"
 
-      - name: Vérifier l'APK Release (zipalign, apksigner, aapt2, resources.arsc)
+      - name: Contrôle strict d'installabilité APK (resources.arsc, zipalign, apksigner V1+V2, aapt2)
+        id: verify
         run: |
           SIGNED_APK="android/app/build/outputs/apk/release/appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           ANDROID_SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 \( -name "36.*" -o -name "35.*" \) | sort -V | tail -n 1)
+          BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 -name "35.*" | sort -V | tail -n 1)
           if [ -z "$BUILD_TOOLS_DIR" ]; then
             BUILD_TOOLS_DIR=$(find "$ANDROID_SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
           fi
           echo "Build-tools utilisé pour vérification : $BUILD_TOOLS_DIR"
+
+          # 1. Structure ZIP et resources.arsc OBLIGATOIREMENT non compressé (requis Android 11+)
+          SIGNED_APK="$SIGNED_APK" python3 - << 'PY'
+          import os, zipfile
+          apk = os.environ["SIGNED_APK"]
+          with zipfile.ZipFile(apk, "r") as zf:
+              bad = zf.testzip()
+              if bad is not None:
+                  raise RuntimeError(f"Archive APK corrompue sur l'entrée : {bad}")
+              names = set(zf.namelist())
+              for req in ("AndroidManifest.xml", "resources.arsc", "classes.dex"):
+                  if req not in names:
+                      raise RuntimeError(f"Entrée obligatoire absente de l'APK : {req}")
+              arsc = zf.getinfo("resources.arsc")
+              if arsc.compress_type != zipfile.ZIP_STORED:
+                  raise RuntimeError(f"resources.arsc est compressé (type={arsc.compress_type}), rejeté par Android 11+ !")
+              print(f"OK ZIP: resources.arsc Stored ({arsc.file_size} octets), {len(names)} fichiers vérifiés.")
+          PY
+
+          # 2. Alignement 4 octets (et vérification 16 KB si disponible)
           "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$SIGNED_APK"
-          "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$SIGNED_APK"
-          unzip -vl "$SIGNED_APK" | grep -E 'resources\.arsc|AndroidManifest\.xml|classes\.dex'
-          if [ -x "$BUILD_TOOLS_DIR/aapt2" ]; then
-            "$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK" | head -n 30
-          elif [ -x "$BUILD_TOOLS_DIR/aapt" ]; then
-            "$BUILD_TOOLS_DIR/aapt" dump badging "$SIGNED_APK" | head -n 30
+
+          # 3. Signature V1 + V2 (compatibilité Android 7 à Android 16)
+          VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$SIGNED_APK")
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || { echo "ERREUR: signature v1 absente"; exit 1; }
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "ERREUR: signature v2 absente"; exit 1; }
+          CERT_SHA256=$(echo "$VERIFY_OUT" | grep "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}')
+
+          # 4. Vérification manifeste (package, targetSdk 35, pas testOnly)
+          BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK")
+          echo "$BADGING" | head -n 30
+          echo "$BADGING" | grep -q "name='com.appforge.studiobusiness'" || { echo "ERREUR: package inattendu"; exit 1; }
+          if echo "$BADGING" | grep -qi "testOnly"; then
+            echo "ERREUR: drapeau testOnly détecté dans l'APK Release !"
+            exit 1
           fi
+          BADGING_PKG=$(echo "$BADGING" | head -n 1)
+          SDK_LINE=$(echo "$BADGING" | grep -E "^sdkVersion:" | head -n 1)
+          TARGET_LINE=$(echo "$BADGING" | grep -E "^targetSdkVersion:" | head -n 1)
+          echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "pkg_line=$BADGING_PKG" >> "$GITHUB_OUTPUT"
+          echo "sdk_line=$SDK_LINE · $TARGET_LINE" >> "$GITHUB_OUTPUT"
           sha256sum "$SIGNED_APK"
 
       - name: Nettoyer le keystore temporaire
@@ -313,7 +355,7 @@ jobs:
           APK_NAME="appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           APK_FILE="android/app/build/outputs/apk/release/$APK_NAME"
           SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
-          NOTES="APK Android Release signé ($RELEASE_TAG · build #${{ github.run_number }} · versionCode ${{ steps.meta.outputs.version_code }}) — téléchargement direct en \`.apk\` sans ZIP. SHA-256 : \`$SHA256\`"
+          NOTES="APK Android Release signé ($RELEASE_TAG · build #${{ github.run_number }} · versionCode ${{ steps.meta.outputs.version_code }} · targetSdk 35 compatible Android 7 à 16) — téléchargement direct en \`.apk\` sans ZIP. SHA-256 : \`$SHA256\` · Certificat SHA-256 : \`${{ steps.verify.outputs.cert_sha256 }}\`"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
@@ -326,7 +368,6 @@ jobs:
               --latest
           fi
 
-          # Vérification stricte que l'asset .apk est bien présent dans GitHub Releases
           ASSET_URL=$(gh release view "$RELEASE_TAG" --json assets --jq ".assets[] | select(.name == \"$APK_NAME\") | .url")
           if [ -z "$ASSET_URL" ]; then
             echo "ERREUR: l'asset $APK_NAME n'a pas été retrouvé dans la release $RELEASE_TAG."
@@ -336,8 +377,11 @@ jobs:
           DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/${RELEASE_TAG}/${APK_NAME}"
           {
             echo "### Téléchargement direct APK sans ZIP ($RELEASE_TAG)"
-            echo "- Version générée automatiquement : \`$RELEASE_TAG\` (Android \`versionCode=${{ steps.meta.outputs.version_code }}\`)"
+            echo "- Version générée automatiquement : \`$RELEASE_TAG\` (\`versionCode=${{ steps.meta.outputs.version_code }}\`)"
+            echo "- Package : \`${{ steps.verify.outputs.pkg_line }}\`"
+            echo "- SDK : \`${{ steps.verify.outputs.sdk_line }}\`"
             echo "- APK direct (Releases, sans ZIP) : [$APK_NAME]($DIRECT_URL)"
-            echo "- Note : la section *Artifacts* ci-dessous encapsule toujours les fichiers dans un .zip (comportement natif de GitHub Actions) ; utilisez le lien **Releases** ci-dessus pour obtenir directement le fichier \`.apk\`."
-            echo "- SHA-256 : \`$SHA256\`"
+            echo "- Certificat SHA-256 : \`${{ steps.verify.outputs.cert_sha256 }}\`"
+            echo "- SHA-256 APK : \`$SHA256\`"
+            echo "- Important : si une ancienne version signée avec une autre clé est déjà installée sur le téléphone, désinstallez-la avant d'installer ce nouvel APK."
           } >> "$GITHUB_STEP_SUMMARY"
