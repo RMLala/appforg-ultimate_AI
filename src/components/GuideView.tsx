@@ -34,6 +34,7 @@ const RESOURCE_LABELS: Record<ResourceKey, string> = {
   paiements: 'Validation paiements',
   projets: 'Projets',
   licences: 'Licences Cloud',
+  telechargements: 'Téléchargements',
   operations: 'Livraisons SAV',
   finance: 'Finance, Tréso',
   reporting: 'Analyses BI',

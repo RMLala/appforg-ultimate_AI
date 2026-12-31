@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { registerDownloadTrackerRoutes } from './server/downloadTrackerRoutes';
 
 dotenv.config();
 
@@ -373,6 +374,13 @@ async function startServer() {
       handleAiError(res, err);
     }
   });
+
+  // AppForge Download Tracker routes (mounted before static/Vite SPA fallback)
+  registerDownloadTrackerRoutes(
+    app,
+    verifyFirebaseUser,
+    path.resolve(__dirname, 'data', 'download-tracker.json')
+  );
 
   if (isProd) {
     const distDir = path.resolve(__dirname, 'dist');

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   Boxes,
+  Download,
   FolderKanban,
   HardDrive,
   KeyRound,
@@ -53,6 +54,7 @@ import {
 } from './lib/backup';
 import { auth, googleProvider } from './lib/firebase';
 import { registerAppInCloudflareAdmin } from './lib/cloudflare';
+import { disconnectDrive } from './lib/driveTracker';
 import type { SharePayload } from './lib/share';
 import {
   addInvite,
@@ -136,6 +138,7 @@ import { CatalogueView } from './components/CatalogueView';
 import { CommandPalette } from './components/CommandPalette';
 import { CrmView } from './components/CrmView';
 import { DashboardView } from './components/DashboardView';
+import { DownloadTrackerView } from './components/DownloadTrackerView';
 import { FinanceView } from './components/FinanceView';
 import { LicensesView } from './components/LicensesView';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -232,6 +235,15 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
         resources: ['licences'],
         icon: KeyRound,
       },
+      {
+        id: 'telechargements',
+        label: 'Téléchargements',
+        shortLabel: 'Liens',
+        category: 'Activité Studio',
+        res: 'telechargements',
+        resources: ['telechargements'],
+        icon: Download,
+      },
     ],
   },
   {
@@ -263,6 +275,7 @@ const ROUTE_RESOURCE_MAP: Record<RouteId, ResourceKey> = {
   ventes: 'ventes',
   projets: 'projets',
   licences: 'licences',
+  telechargements: 'telechargements',
   operations: 'operations',
   admin: 'admin',
   journal: 'journal',
@@ -474,8 +487,9 @@ export default function App() {
   const handleSignOutAi = useCallback(async () => {
     setAiAuthBusy(true);
     try {
+      disconnectDrive();
       await signOut(auth);
-      notify('Session Assistant IA déconnectée.', 'info');
+      notify('Session Assistant IA et Google Drive déconnectée.', 'info');
     } catch (err) {
       notify(friendlyErrorMessage(err), 'err');
     } finally {
@@ -1361,6 +1375,15 @@ export default function App() {
                   }}
                   prefillRequest={licensePrefill}
                   onClearPrefill={() => setLicensePrefill(null)}
+                  notify={notify}
+                />
+              ) : currentNav?.id === 'telechargements' ? (
+                <DownloadTrackerView
+                  member={member}
+                  products={state.products}
+                  aiUser={aiUser}
+                  aiAuthBusy={aiAuthBusy}
+                  onSignInAi={handleSignInAi}
                   notify={notify}
                 />
               ) : currentNav?.id === 'finance' ? (
