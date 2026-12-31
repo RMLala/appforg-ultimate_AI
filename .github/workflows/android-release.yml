@@ -219,6 +219,54 @@ jobs:
           with open(gradle_path, "w", encoding="utf-8") as f:
               f.write(g)
 
+          # Désactiver Facebook/Apple/Twitter dans le gradle.properties racine (lu par Gradle pour les sous-projets)
+          gp_path = "android/gradle.properties"
+          gp_text = ""
+          if os.path.exists(gp_path):
+              with open(gp_path, "r", encoding="utf-8") as f:
+                  gp_text = f.read()
+          gp_lines = [l for l in gp_text.splitlines() if not l.strip().startswith("socialLogin.")]
+          gp_lines += [
+              "",
+              "socialLogin.google.include=true",
+              "socialLogin.google.dependencyType=implementation",
+              "socialLogin.facebook.include=false",
+              "socialLogin.facebook.dependencyType=compileOnly",
+              "socialLogin.apple.include=false",
+              "socialLogin.apple.dependencyType=compileOnly",
+              "socialLogin.twitter.include=false",
+              "socialLogin.twitter.dependencyType=compileOnly",
+              "",
+          ]
+          with open(gp_path, "w", encoding="utf-8") as f:
+              f.write("\n".join(gp_lines))
+
+          # Compatibilité compileSdk 35 : androidx.browser:1.9.0 exige compileSdk 36
+          plugin_gradle = "node_modules/@capgo/capacitor-social-login/android/build.gradle"
+          if os.path.exists(plugin_gradle):
+              with open(plugin_gradle, "r", encoding="utf-8") as f:
+                  pg = f.read()
+              pg = pg.replace("androidx.browser:browser:1.9.0", "androidx.browser:browser:1.8.0")
+              with open(plugin_gradle, "w", encoding="utf-8") as f:
+                  f.write(pg)
+
+          root_gradle = "android/build.gradle"
+          if os.path.exists(root_gradle):
+              with open(root_gradle, "r", encoding="utf-8") as f:
+                  rg = f.read()
+              if "androidx.browser:browser:1.8.0" not in rg:
+                  rg += """
+          subprojects {
+              configurations.all {
+                  resolutionStrategy {
+                      force 'androidx.browser:browser:1.8.0'
+                  }
+              }
+          }
+          """
+                  with open(root_gradle, "w", encoding="utf-8") as f:
+                      f.write(rg)
+
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               manifest = f.read()
@@ -316,7 +364,15 @@ jobs:
           keytool -list -keystore "$RELEASE_KEYSTORE_PATH" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" | head -n 10
           cd android
           chmod +x gradlew
-          ./gradlew clean assembleRelease --no-daemon
+          ./gradlew clean assembleRelease --no-daemon --stacktrace \
+            -PsocialLogin.google.include=true \
+            -PsocialLogin.google.dependencyType=implementation \
+            -PsocialLogin.facebook.include=false \
+            -PsocialLogin.facebook.dependencyType=compileOnly \
+            -PsocialLogin.apple.include=false \
+            -PsocialLogin.apple.dependencyType=compileOnly \
+            -PsocialLogin.twitter.include=false \
+            -PsocialLogin.twitter.dependencyType=compileOnly
           cd ..
           OUT_DIR="android/app/build/outputs/apk/release"
           ls -lh "$OUT_DIR"
