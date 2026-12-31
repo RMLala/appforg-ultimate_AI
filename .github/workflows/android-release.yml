@@ -8,8 +8,15 @@ on:
         required: false
         type: string
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: write

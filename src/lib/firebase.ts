@@ -12,6 +12,33 @@ export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIREBASE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const FIREBASE_CONSOLE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data`;
 
+/** Converts Firebase Auth errors into clear, actionable French messages. */
+export function formatFirebaseAuthError(err: unknown): string {
+  const code = String((err as { code?: string })?.code || '');
+  const rawMsg = err instanceof Error ? err.message : String(err ?? '');
+  const combined = `${code} ${rawMsg}`.toLowerCase();
+
+  if (combined.includes('popup-closed-by-user') || combined.includes('cancelled-popup-request')) {
+    return 'Fenêtre de connexion Google fermée avant la fin.';
+  }
+  if (combined.includes('popup-blocked')) {
+    return 'La fenêtre Google a été bloquée par le navigateur. Autorisez les pop-ups puis réessayez.';
+  }
+  if (combined.includes('unauthorized-domain')) {
+    return 'Ce domaine n’est pas encore autorisé dans Firebase Authentication (Domaines autorisés).';
+  }
+  if (combined.includes('operation-not-allowed')) {
+    return 'La connexion Google n’est pas encore activée dans Firebase Authentication.';
+  }
+  if (combined.includes('requested action is invalid') || combined.includes('invalid-action') || combined.includes('web-storage-unsupported')) {
+    return 'La connexion Google par pop-up Firebase n’est pas prise en charge dans cet environnement (APK Android / WebView). Utilisez l’application depuis un navigateur web ou le mode local.';
+  }
+  if (combined.includes('network-request-failed')) {
+    return 'Erreur réseau pendant la connexion Google. Vérifiez votre connexion Internet.';
+  }
+  return rawMsg || 'Échec de la connexion Google Firebase.';
+}
+
 export enum OperationType {
   CREATE = 'create',
   UPDATE = 'update',

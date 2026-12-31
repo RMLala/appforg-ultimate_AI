@@ -33,6 +33,7 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { can, dateTimeFr, formatBytes } from '../domain/domain';
+import { isCapacitorNative } from '../lib/backup';
 import type { MemberRecord, ProductRecord } from '../types';
 import {
   downloadTrackerApi,
@@ -222,8 +223,10 @@ export function DownloadTrackerView({
     label: string;
   } | null>(null);
 
+  const isLocalMode = !aiUser;
+  const isNativeAndroid = isCapacitorNative();
+
   const loadBootstrap = useCallback(async () => {
-    if (!aiUser) return;
     setLoading(true);
     setLoadError('');
     try {
@@ -249,7 +252,6 @@ export function DownloadTrackerView({
   }, [loadBootstrap]);
 
   const refreshFiltered = useCallback(async () => {
-    if (!aiUser) return;
     try {
       const filter = {
         appId: filterAppId || undefined,
@@ -276,7 +278,7 @@ export function DownloadTrackerView({
   }, [aiUser, filterAppId, filterFileId, filterVersion, filterStart, filterEnd, historyType, includeBots, notify]);
 
   useEffect(() => {
-    if (!aiUser || !data) return;
+    if (!data) return;
     void refreshFiltered();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filterAppId, filterFileId, filterVersion, filterStart, filterEnd, historyType, includeBots]);
@@ -436,7 +438,7 @@ export function DownloadTrackerView({
 
   const handleUploadAndRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiUser || !uploadFile) return;
+    if (!uploadFile) return;
     if (!uAppId) {
       setUploadError('Sélectionnez une application concernée.');
       return;
@@ -496,7 +498,6 @@ export function DownloadTrackerView({
   };
 
   const handleCheckDriveAccess = async (file: TrackerFile) => {
-    if (!aiUser) return;
     setCheckingFileId(file.id);
     try {
       const res = await downloadTrackerApi.checkDrive(aiUser, {
@@ -551,7 +552,6 @@ export function DownloadTrackerView({
   // ---------- CRUD handlers ----------
   const handleSaveApp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiUser) return;
     try {
       if (editingApp) {
         await downloadTrackerApi.updateApp(aiUser, editingApp.id, {
@@ -575,7 +575,6 @@ export function DownloadTrackerView({
   };
 
   const handleSeedPresets = async () => {
-    if (!aiUser) return;
     try {
       const res = await downloadTrackerApi.seedPresets(aiUser);
       notify(
@@ -591,7 +590,6 @@ export function DownloadTrackerView({
   };
 
   const handleImportFromCatalogue = async () => {
-    if (!aiUser) return;
     const existingNames = new Set((data?.apps || []).map((a) => a.name.trim().toLowerCase()));
     const toAdd = products.filter((p) => p.name.trim() && !existingNames.has(p.name.trim().toLowerCase()));
     if (!toAdd.length) {
@@ -617,7 +615,6 @@ export function DownloadTrackerView({
 
   const handleSaveFile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiUser) return;
     try {
       if (editingFile) {
         await downloadTrackerApi.updateFile(aiUser, editingFile.id, {
@@ -659,7 +656,6 @@ export function DownloadTrackerView({
 
   const handleSaveLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiUser) return;
     try {
       if (editingLink) {
         await downloadTrackerApi.updateLink(aiUser, editingLink.id, {
@@ -685,7 +681,7 @@ export function DownloadTrackerView({
   };
 
   const handleConfirmDelete = async () => {
-    if (!aiUser || !deleteTarget) return;
+    if (!deleteTarget) return;
     const t = deleteTarget;
     setDeleteTarget(null);
     try {
@@ -701,7 +697,6 @@ export function DownloadTrackerView({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!aiUser) return;
     setSavingSettings(true);
     try {
       await downloadTrackerApi.updateSettings(aiUser, {
@@ -720,7 +715,6 @@ export function DownloadTrackerView({
   };
 
   const handleExportCloudflare = async () => {
-    if (!aiUser) return;
     try {
       const bundle = await downloadTrackerApi.exportCloudflare(aiUser);
       downloadTextFile('download-tracker-schema.sql', bundle.schemaSql, 'application/sql;charset=utf-8');
@@ -736,34 +730,6 @@ export function DownloadTrackerView({
     setFilterFileId(link.fileId);
     setTab('stats');
   };
-
-  // Auth gate inside AppForge Studio Business Ultimate
-  if (!aiUser) {
-    return (
-      <SectionCard
-        title="AppForge Download Tracker"
-        subtitle="Centralisation des liens de téléchargement Google Drive et suivi statistique réel"
-      >
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 px-6 py-10 text-center dark:border-slate-700">
-          <Lock className="mb-3 h-8 w-8 text-blue-600 dark:text-blue-400" />
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Connexion Google requise pour administrer vos liens
-          </h3>
-          <p className="mt-1.5 max-w-md text-xs text-slate-500 dark:text-slate-400">
-            L’API d’administration et les statistiques sont protégées par authentification Google. Les liens courts publics
-            <span className="mx-1 font-mono text-slate-700 dark:text-slate-200">/d/code</span>
-            restent accessibles à vos utilisateurs finaux sans connexion.
-          </p>
-          <div className="mt-4">
-            <Button variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
-              <Cloud className="h-4 w-4" />
-              {aiAuthBusy ? 'Connexion…' : 'Se connecter avec Google'}
-            </Button>
-          </div>
-        </div>
-      </SectionCard>
-    );
-  }
 
   const activeStats = filteredStats || data?.stats;
   const summary = activeStats?.summary;
@@ -854,6 +820,23 @@ export function DownloadTrackerView({
           )}
         </div>
       </div>
+
+      {isLocalMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="min-w-0 flex-1">
+            <strong>Mode local actif :</strong>{' '}
+            {isNativeAndroid
+              ? 'la connexion Google par pop-up Firebase n’est pas prise en charge dans l’APK Android. Gérez vos applications et liens Google Drive directement ici (ou ouvrez la version web pour l’OAuth Drive et les liens courts /d/code).'
+              : 'vous pouvez gérer vos applications et liens Google Drive immédiatement. Connectez Google pour activer le serveur de liens courts /d/code, le filtrage anti-bot et le parcours Google Drive.'}
+          </div>
+          {!isNativeAndroid && (
+            <Button size="sm" variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
+              <Cloud className="h-3.5 w-3.5" />
+              {aiAuthBusy ? 'Connexion…' : 'Se connecter avec Google'}
+            </Button>
+          )}
+        </div>
+      )}
 
       {loadError && (
         <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
@@ -1449,7 +1432,8 @@ export function DownloadTrackerView({
                 const file = fileById.get(link.fileId);
                 const appRow = appById.get(link.appId);
                 const st = linkStatById.get(link.id);
-                const fullUrl = shortUrlFor(link.code);
+                const hasServerBase = Boolean(!isLocalMode || data?.settings.publicBaseUrl?.trim());
+                const fullUrl = hasServerBase ? shortUrlFor(link.code) : (file?.directDownloadUrl || shortUrlFor(link.code));
                 return (
                   <div
                     key={link.id}
@@ -1495,7 +1479,7 @@ export function DownloadTrackerView({
                           <Copy className="h-3.5 w-3.5" /> Copier
                         </Button>
                         <a
-                          href={`/d/${encodeURIComponent(link.code)}`}
+                          href={fullUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"

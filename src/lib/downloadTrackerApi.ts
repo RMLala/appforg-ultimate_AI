@@ -1,4 +1,5 @@
 import type { User } from 'firebase/auth';
+import { localDownloadTrackerApi } from './downloadTrackerLocal';
 
 export type TrackerEventType = 'click' | 'download_request' | 'verified_complete' | 'bot_blocked';
 export type TrackerFileType = 'APK' | 'HTML' | 'ZIP' | 'PDF' | 'DOC' | 'AUTRE';
@@ -159,8 +160,7 @@ export interface TrackerStatsFilter {
   limit?: number;
 }
 
-async function authHeaders(user: User | null): Promise<Record<string, string>> {
-  if (!user) throw new Error('Connectez votre compte Google pour accéder au suivi des téléchargements.');
+async function authHeaders(user: User): Promise<Record<string, string>> {
   const token = await user.getIdToken();
   return {
     Authorization: `Bearer ${token}`,
@@ -168,7 +168,7 @@ async function authHeaders(user: User | null): Promise<Record<string, string>> {
   };
 }
 
-async function trackerRequest<T>(user: User | null, path: string, init: RequestInit = {}): Promise<T> {
+async function trackerRequest<T>(user: User, path: string, init: RequestInit = {}): Promise<T> {
   const headers = await authHeaders(user);
   const resp = await fetch(path, {
     ...init,
@@ -205,31 +205,33 @@ function toQuery(params: TrackerStatsFilter): string {
 }
 
 export const downloadTrackerApi = {
-  bootstrap: (user: User | null) => trackerRequest<TrackerBootstrapPayload>(user, '/api/tracker/bootstrap'),
+  bootstrap: async (user: User | null): Promise<TrackerBootstrapPayload> =>
+    user ? trackerRequest<TrackerBootstrapPayload>(user, '/api/tracker/bootstrap') : localDownloadTrackerApi.bootstrap(),
 
-  createApp: (user: User | null, payload: { name: string; description?: string; slug?: string; active?: boolean }) =>
-    trackerRequest<{ app: TrackerApp }>(user, '/api/tracker/apps', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  createApp: async (user: User | null, payload: { name: string; description?: string; slug?: string; active?: boolean }) =>
+    user
+      ? trackerRequest<{ app: TrackerApp }>(user, '/api/tracker/apps', { method: 'POST', body: JSON.stringify(payload) })
+      : localDownloadTrackerApi.createApp(payload),
 
-  seedPresets: (user: User | null) =>
-    trackerRequest<{ created: number; apps: TrackerApp[] }>(user, '/api/tracker/apps/presets', {
-      method: 'POST',
-    }),
+  seedPresets: async (user: User | null) =>
+    user
+      ? trackerRequest<{ created: number; apps: TrackerApp[] }>(user, '/api/tracker/apps/presets', { method: 'POST' })
+      : localDownloadTrackerApi.seedPresets(),
 
-  updateApp: (user: User | null, id: string, patch: Partial<Pick<TrackerApp, 'name' | 'description' | 'active'>>) =>
-    trackerRequest<{ app: TrackerApp }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+  updateApp: async (user: User | null, id: string, patch: Partial<Pick<TrackerApp, 'name' | 'description' | 'active'>>) =>
+    user
+      ? trackerRequest<{ app: TrackerApp }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+      : localDownloadTrackerApi.updateApp(id, patch),
 
-  deleteApp: (user: User | null, id: string) =>
-    trackerRequest<{ ok: boolean }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteApp: async (user: User | null, id: string) =>
+    user
+      ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      : localDownloadTrackerApi.deleteApp(id),
 
-  createFile: (
+  createFile: async (
     user: User | null,
     payload: {
       appId: string;
@@ -245,81 +247,116 @@ export const downloadTrackerApi = {
       redirectMode?: TrackerRedirectMode;
     }
   ) =>
-    trackerRequest<{ file: TrackerFile; link: TrackerLink | null }>(user, '/api/tracker/files', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    user
+      ? trackerRequest<{ file: TrackerFile; link: TrackerLink | null }>(user, '/api/tracker/files', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+      : localDownloadTrackerApi.createFile(payload),
 
-  updateFile: (
+  updateFile: async (
     user: User | null,
     id: string,
     patch: Partial<Pick<TrackerFile, 'name' | 'version' | 'fileType' | 'driveShareUrl' | 'streamUrl' | 'notes' | 'active'>>
   ) =>
-    trackerRequest<{ file: TrackerFile }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    user
+      ? trackerRequest<{ file: TrackerFile }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+      : localDownloadTrackerApi.updateFile(id, patch),
 
-  deleteFile: (user: User | null, id: string) =>
-    trackerRequest<{ ok: boolean }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteFile: async (user: User | null, id: string) =>
+    user
+      ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      : localDownloadTrackerApi.deleteFile(id),
 
-  createLink: (
+  createLink: async (
     user: User | null,
     payload: { fileId: string; code?: string; label?: string; redirectMode?: TrackerRedirectMode; active?: boolean }
   ) =>
-    trackerRequest<{ link: TrackerLink }>(user, '/api/tracker/links', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    user
+      ? trackerRequest<{ link: TrackerLink }>(user, '/api/tracker/links', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+      : localDownloadTrackerApi.createLink(payload),
 
-  updateLink: (
+  updateLink: async (
     user: User | null,
     id: string,
     patch: Partial<Pick<TrackerLink, 'code' | 'label' | 'active' | 'redirectMode'>>
   ) =>
-    trackerRequest<{ link: TrackerLink }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    user
+      ? trackerRequest<{ link: TrackerLink }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+      : localDownloadTrackerApi.updateLink(id, patch),
 
-  deleteLink: (user: User | null, id: string) =>
-    trackerRequest<{ ok: boolean }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-    }),
+  deleteLink: async (user: User | null, id: string) =>
+    user
+      ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      : localDownloadTrackerApi.deleteLink(id),
 
-  checkDrive: (user: User | null, payload: { driveShareUrl: string; fileId?: string }) =>
-    trackerRequest<{
-      driveFileId: string;
-      urls: { shareUrl: string; directDownloadUrl: string; previewUrl: string };
-      check: TrackerDriveCheck;
-    }>(user, '/api/tracker/check-drive', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+  checkDrive: async (user: User | null, payload: { driveShareUrl: string; fileId?: string }) =>
+    user
+      ? trackerRequest<{
+          driveFileId: string;
+          urls: { shareUrl: string; directDownloadUrl: string; previewUrl: string };
+          check: TrackerDriveCheck;
+        }>(user, '/api/tracker/check-drive', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+      : localDownloadTrackerApi.checkDriveLocal(payload),
 
-  stats: (user: User | null, filter: TrackerStatsFilter = {}) =>
-    trackerRequest<TrackerStatsPayload>(user, `/api/tracker/stats${toQuery(filter)}`),
+  stats: async (user: User | null, filter: TrackerStatsFilter = {}) =>
+    user
+      ? trackerRequest<TrackerStatsPayload>(user, `/api/tracker/stats${toQuery(filter)}`)
+      : localDownloadTrackerApi.stats(filter),
 
-  events: (user: User | null, filter: TrackerStatsFilter = {}) =>
-    trackerRequest<{ events: TrackerEvent[]; total: number }>(user, `/api/tracker/events${toQuery(filter)}`),
+  events: async (user: User | null, filter: TrackerStatsFilter = {}) =>
+    user
+      ? trackerRequest<{ events: TrackerEvent[]; total: number }>(user, `/api/tracker/events${toQuery(filter)}`)
+      : localDownloadTrackerApi.events(filter),
 
-  updateSettings: (
+  updateSettings: async (
     user: User | null,
     patch: Partial<Pick<TrackerSettings, 'publicBaseUrl' | 'botProtectionEnabled' | 'rateLimitPerMinute' | 'defaultRedirectMode'>>
   ) =>
-    trackerRequest<{ settings: TrackerSettings }>(user, '/api/tracker/settings', {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    }),
+    user
+      ? trackerRequest<{ settings: TrackerSettings }>(user, '/api/tracker/settings', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        })
+      : localDownloadTrackerApi.updateSettings(patch),
 
-  exportCloudflare: (user: User | null) =>
-    trackerRequest<{ schemaSql: string; workerTs: string }>(user, '/api/tracker/export/cloudflare'),
+  exportCloudflare: async (user: User | null) =>
+    user
+      ? trackerRequest<{ schemaSql: string; workerTs: string }>(user, '/api/tracker/export/cloudflare')
+      : localDownloadTrackerApi.exportCloudflare(),
 
   downloadEventsCsv: async (user: User | null, filter: TrackerStatsFilter = {}): Promise<void> => {
-    const token = user ? await user.getIdToken() : '';
-    if (!token) throw new Error('Authentification Google requise.');
+    if (!user) {
+      const { events } = localDownloadTrackerApi.events(filter);
+      const header = ['Date', 'Type', 'Code lien', 'Application', 'Fichier', 'Version', 'Bot', 'Appareil', 'OS', 'Pays'];
+      const lines = [
+        header.join(';'),
+        ...events.map((ev) => [ev.createdAt, ev.type, ev.code, ev.appId, ev.fileId, ev.version, ev.isBot ? 'Oui' : 'Non', ev.deviceType, ev.os, ev.country].join(';')),
+      ];
+      const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'appforge-download-events.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const token = await user.getIdToken();
     const resp = await fetch(`/api/tracker/export/events-csv${toQuery(filter)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });

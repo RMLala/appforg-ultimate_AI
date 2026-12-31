@@ -50,9 +50,10 @@ import {
 import {
   exportBackupToLocalAndDownloads,
   getAutoBackupEnabled,
+  isCapacitorNative,
   saveLocalBrowserBackup,
 } from './lib/backup';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, formatFirebaseAuthError, googleProvider } from './lib/firebase';
 import { registerAppInCloudflareAdmin } from './lib/cloudflare';
 import { disconnectDrive } from './lib/driveTracker';
 import type { SharePayload } from './lib/share';
@@ -473,12 +474,19 @@ export default function App() {
   }, []);
 
   const handleSignInAi = useCallback(async () => {
+    if (isCapacitorNative()) {
+      notify(
+        'La connexion Google par pop-up Firebase n’est pas disponible dans l’APK Android (WebView). Ouvrez la version web dans Chrome pour l’Assistant IA ou Google Drive OAuth.',
+        'info'
+      );
+      return;
+    }
     setAiAuthBusy(true);
     try {
       await signInWithPopup(auth, googleProvider);
-      notify('Compte Google connecté pour l’Assistant IA.', 'ok');
+      notify('Compte Google connecté.', 'ok');
     } catch (err) {
-      notify(friendlyErrorMessage(err), 'err');
+      notify(formatFirebaseAuthError(err), 'err');
     } finally {
       setAiAuthBusy(false);
     }
