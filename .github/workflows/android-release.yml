@@ -311,24 +311,30 @@ jobs:
           # 2. Alignement 4 octets (et vérification 16 KB si disponible)
           "$BUILD_TOOLS_DIR/zipalign" -c -p 4 "$SIGNED_APK"
 
-          # 3. Signature V1 + V2 (compatibilité Android 7 à Android 16)
+          # 3. Signature V2/V3 (Android 7 à Android 16) + V1 (compatibilité JAR)
           VERIFY_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$SIGNED_APK")
-          echo "$VERIFY_OUT"
-          echo "$VERIFY_OUT" | grep -q "Verified using v1 scheme (JAR signing): true" || { echo "ERREUR: signature v1 absente"; exit 1; }
-          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "ERREUR: signature v2 absente"; exit 1; }
-          CERT_SHA256=$(echo "$VERIFY_OUT" | grep "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}')
+          printf '%s\n' "$VERIFY_OUT"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$VERIFY_OUT" || { echo "ERREUR: signature v2 absente"; exit 1; }
+          CERT_SHA256=$(grep "Signer #1 certificate SHA-256 digest:" <<< "$VERIFY_OUT" | head -n 1 | awk '{print $NF}')
+
+          # Vérifier V1 avec min-sdk-version 21 (à API 24+, apksigner ignore volontairement V1 et affiche false)
+          if VERIFY_V1_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 21 --verbose "$SIGNED_APK" 2>&1) && grep -q "Verified using v1 scheme (JAR signing): true" <<< "$VERIFY_V1_OUT"; then
+            echo "OK signature V1 (JAR) vérifiée."
+          else
+            echo "INFO: signature V1 non requise pour minSdk 24+ (V2/V3 valides)."
+          fi
 
           # 4. Vérification manifeste (package, targetSdk 35, pas testOnly)
           BADGING=$("$BUILD_TOOLS_DIR/aapt2" dump badging "$SIGNED_APK")
-          echo "$BADGING" | head -n 30
-          echo "$BADGING" | grep -q "name='com.appforge.studiobusiness'" || { echo "ERREUR: package inattendu"; exit 1; }
-          if echo "$BADGING" | grep -qi "testOnly"; then
+          printf '%s\n' "$BADGING" | sed -n '1,30p'
+          grep -q "name='com.appforge.studiobusiness'" <<< "$BADGING" || { echo "ERREUR: package inattendu"; exit 1; }
+          if grep -qi "testOnly" <<< "$BADGING"; then
             echo "ERREUR: drapeau testOnly détecté dans l'APK Release !"
             exit 1
           fi
-          BADGING_PKG=$(echo "$BADGING" | head -n 1)
-          SDK_LINE=$(echo "$BADGING" | grep -E "^sdkVersion:" | head -n 1)
-          TARGET_LINE=$(echo "$BADGING" | grep -E "^targetSdkVersion:" | head -n 1)
+          BADGING_PKG=$(printf '%s\n' "$BADGING" | sed -n '1p')
+          SDK_LINE=$(grep -E "^sdkVersion:" <<< "$BADGING" | sed -n '1p')
+          TARGET_LINE=$(grep -E "^targetSdkVersion:" <<< "$BADGING" | sed -n '1p')
           echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
           echo "pkg_line=$BADGING_PKG" >> "$GITHUB_OUTPUT"
           echo "sdk_line=$SDK_LINE · $TARGET_LINE" >> "$GITHUB_OUTPUT"
