@@ -54,6 +54,7 @@ import {
   saveLocalBrowserBackup,
 } from './lib/backup';
 import { auth, formatFirebaseAuthError, googleProvider } from './lib/firebase';
+import { nativeGoogleSignInForFirebase, nativeGoogleSignOut } from './lib/nativeGoogleAuth';
 import { registerAppInCloudflareAdmin } from './lib/cloudflare';
 import { disconnectDrive } from './lib/driveTracker';
 import type { SharePayload } from './lib/share';
@@ -474,17 +475,15 @@ export default function App() {
   }, []);
 
   const handleSignInAi = useCallback(async () => {
-    if (isCapacitorNative()) {
-      notify(
-        'La connexion Google par pop-up Firebase n’est pas disponible dans l’APK Android (WebView). Ouvrez la version web dans Chrome pour l’Assistant IA ou Google Drive OAuth.',
-        'info'
-      );
-      return;
-    }
     setAiAuthBusy(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-      notify('Compte Google connecté.', 'ok');
+      if (isCapacitorNative()) {
+        const res = await nativeGoogleSignInForFirebase();
+        notify(`Compte Google connecté${res.email ? ` (${res.email})` : ''}.`, 'ok');
+      } else {
+        await signInWithPopup(auth, googleProvider);
+        notify('Compte Google connecté.', 'ok');
+      }
     } catch (err) {
       notify(formatFirebaseAuthError(err), 'err');
     } finally {
@@ -496,6 +495,9 @@ export default function App() {
     setAiAuthBusy(true);
     try {
       disconnectDrive();
+      if (isCapacitorNative()) {
+        await nativeGoogleSignOut();
+      }
       await signOut(auth);
       notify('Session Assistant IA et Google Drive déconnectée.', 'info');
     } catch (err) {

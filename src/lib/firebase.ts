@@ -33,6 +33,25 @@ export function formatFirebaseAuthError(err: unknown): string {
   if (combined.includes('requested action is invalid') || combined.includes('invalid-action') || combined.includes('web-storage-unsupported')) {
     return 'La connexion Google par pop-up Firebase n’est pas prise en charge dans cet environnement (APK Android / WebView). Utilisez l’application depuis un navigateur web ou le mode local.';
   }
+  if (
+    combined.includes('developer_error') ||
+    combined.includes('apiexception: 10') ||
+    combined.includes('error 10') ||
+    combined.includes('sha-1')
+  ) {
+    return 'Configuration Android Google incomplète (code 10). Vérifiez le package com.appforge.studiobusiness et l’empreinte SHA-1 dans Firebase Console.';
+  }
+  if (
+    combined.includes('cancel') ||
+    combined.includes('canceled') ||
+    combined.includes('cancelled') ||
+    combined.includes('user dismissed')
+  ) {
+    return 'Connexion Google annulée.';
+  }
+  if (combined.includes('no credential') || combined.includes('no accounts')) {
+    return 'Aucun compte Google disponible sur cet appareil. Ajoutez un compte Google dans les paramètres Android.';
+  }
   if (combined.includes('network-request-failed')) {
     return 'Erreur réseau pendant la connexion Google. Vérifiez votre connexion Internet.';
   }

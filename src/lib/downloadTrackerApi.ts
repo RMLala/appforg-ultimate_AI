@@ -1,5 +1,10 @@
 import type { User } from 'firebase/auth';
+import { isCapacitorNative } from './backup';
 import { localDownloadTrackerApi } from './downloadTrackerLocal';
+
+function useRemoteServer(user: User | null): user is User {
+  return Boolean(user && !isCapacitorNative());
+}
 
 export type TrackerEventType = 'click' | 'download_request' | 'verified_complete' | 'bot_blocked';
 export type TrackerFileType = 'APK' | 'HTML' | 'ZIP' | 'PDF' | 'DOC' | 'AUTRE';
@@ -206,20 +211,22 @@ function toQuery(params: TrackerStatsFilter): string {
 
 export const downloadTrackerApi = {
   bootstrap: async (user: User | null): Promise<TrackerBootstrapPayload> =>
-    user ? trackerRequest<TrackerBootstrapPayload>(user, '/api/tracker/bootstrap') : localDownloadTrackerApi.bootstrap(),
+    useRemoteServer(user)
+      ? trackerRequest<TrackerBootstrapPayload>(user, '/api/tracker/bootstrap')
+      : localDownloadTrackerApi.bootstrap(),
 
   createApp: async (user: User | null, payload: { name: string; description?: string; slug?: string; active?: boolean }) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ app: TrackerApp }>(user, '/api/tracker/apps', { method: 'POST', body: JSON.stringify(payload) })
       : localDownloadTrackerApi.createApp(payload),
 
   seedPresets: async (user: User | null) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ created: number; apps: TrackerApp[] }>(user, '/api/tracker/apps/presets', { method: 'POST' })
       : localDownloadTrackerApi.seedPresets(),
 
   updateApp: async (user: User | null, id: string, patch: Partial<Pick<TrackerApp, 'name' | 'description' | 'active'>>) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ app: TrackerApp }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
@@ -227,7 +234,7 @@ export const downloadTrackerApi = {
       : localDownloadTrackerApi.updateApp(id, patch),
 
   deleteApp: async (user: User | null, id: string) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/apps/${encodeURIComponent(id)}`, { method: 'DELETE' })
       : localDownloadTrackerApi.deleteApp(id),
 
@@ -247,7 +254,7 @@ export const downloadTrackerApi = {
       redirectMode?: TrackerRedirectMode;
     }
   ) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ file: TrackerFile; link: TrackerLink | null }>(user, '/api/tracker/files', {
           method: 'POST',
           body: JSON.stringify(payload),
@@ -259,7 +266,7 @@ export const downloadTrackerApi = {
     id: string,
     patch: Partial<Pick<TrackerFile, 'name' | 'version' | 'fileType' | 'driveShareUrl' | 'streamUrl' | 'notes' | 'active'>>
   ) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ file: TrackerFile }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
@@ -267,7 +274,7 @@ export const downloadTrackerApi = {
       : localDownloadTrackerApi.updateFile(id, patch),
 
   deleteFile: async (user: User | null, id: string) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/files/${encodeURIComponent(id)}`, { method: 'DELETE' })
       : localDownloadTrackerApi.deleteFile(id),
 
@@ -275,7 +282,7 @@ export const downloadTrackerApi = {
     user: User | null,
     payload: { fileId: string; code?: string; label?: string; redirectMode?: TrackerRedirectMode; active?: boolean }
   ) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ link: TrackerLink }>(user, '/api/tracker/links', {
           method: 'POST',
           body: JSON.stringify(payload),
@@ -287,7 +294,7 @@ export const downloadTrackerApi = {
     id: string,
     patch: Partial<Pick<TrackerLink, 'code' | 'label' | 'active' | 'redirectMode'>>
   ) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ link: TrackerLink }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, {
           method: 'PATCH',
           body: JSON.stringify(patch),
@@ -295,12 +302,12 @@ export const downloadTrackerApi = {
       : localDownloadTrackerApi.updateLink(id, patch),
 
   deleteLink: async (user: User | null, id: string) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ ok: boolean }>(user, `/api/tracker/links/${encodeURIComponent(id)}`, { method: 'DELETE' })
       : localDownloadTrackerApi.deleteLink(id),
 
   checkDrive: async (user: User | null, payload: { driveShareUrl: string; fileId?: string }) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{
           driveFileId: string;
           urls: { shareUrl: string; directDownloadUrl: string; previewUrl: string };
@@ -312,12 +319,12 @@ export const downloadTrackerApi = {
       : localDownloadTrackerApi.checkDriveLocal(payload),
 
   stats: async (user: User | null, filter: TrackerStatsFilter = {}) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<TrackerStatsPayload>(user, `/api/tracker/stats${toQuery(filter)}`)
       : localDownloadTrackerApi.stats(filter),
 
   events: async (user: User | null, filter: TrackerStatsFilter = {}) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ events: TrackerEvent[]; total: number }>(user, `/api/tracker/events${toQuery(filter)}`)
       : localDownloadTrackerApi.events(filter),
 
@@ -325,7 +332,7 @@ export const downloadTrackerApi = {
     user: User | null,
     patch: Partial<Pick<TrackerSettings, 'publicBaseUrl' | 'botProtectionEnabled' | 'rateLimitPerMinute' | 'defaultRedirectMode'>>
   ) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ settings: TrackerSettings }>(user, '/api/tracker/settings', {
           method: 'PATCH',
           body: JSON.stringify(patch),
@@ -333,12 +340,12 @@ export const downloadTrackerApi = {
       : localDownloadTrackerApi.updateSettings(patch),
 
   exportCloudflare: async (user: User | null) =>
-    user
+    useRemoteServer(user)
       ? trackerRequest<{ schemaSql: string; workerTs: string }>(user, '/api/tracker/export/cloudflare')
       : localDownloadTrackerApi.exportCloudflare(),
 
   downloadEventsCsv: async (user: User | null, filter: TrackerStatsFilter = {}): Promise<void> => {
-    if (!user) {
+    if (!useRemoteServer(user)) {
       const { events } = localDownloadTrackerApi.events(filter);
       const header = ['Date', 'Type', 'Code lien', 'Application', 'Fichier', 'Version', 'Bot', 'Appareil', 'OS', 'Pays'];
       const lines = [

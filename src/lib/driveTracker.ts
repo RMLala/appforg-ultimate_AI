@@ -1,6 +1,7 @@
 import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 import { isCapacitorNative } from './backup';
 import { auth, formatFirebaseAuthError } from './firebase';
+import { nativeGoogleSignInForDrive } from './nativeGoogleAuth';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive';
 
@@ -46,9 +47,14 @@ export function disconnectDrive(): void {
 
 export async function connectDrive(): Promise<{ email: string }> {
   if (isCapacitorNative()) {
-    throw new Error(
-      'La connexion Google Drive OAuth par pop-up ne fonctionne pas dans l’APK Android (WebView). Ouvrez la version web dans Chrome pour parcourir/envoyer vers Drive, ou collez directement un lien de partage Google Drive ici.'
-    );
+    try {
+      const native = await nativeGoogleSignInForDrive(DRIVE_SCOPE);
+      driveAccessToken = native.accessToken;
+      driveConnectedEmail = native.email;
+      return { email: driveConnectedEmail };
+    } catch (err) {
+      throw new Error(formatFirebaseAuthError(err));
+    }
   }
   const provider = new GoogleAuthProvider();
   provider.addScope(DRIVE_SCOPE);
