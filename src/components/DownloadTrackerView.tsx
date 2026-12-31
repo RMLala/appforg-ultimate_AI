@@ -225,6 +225,7 @@ export function DownloadTrackerView({
 
   const isLocalMode = !aiUser;
   const isNativeAndroid = isCapacitorNative();
+  const webAppUrl = (data?.settings.publicBaseUrl || '').trim().replace(/\/$/, '');
 
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
@@ -784,15 +785,27 @@ export function DownloadTrackerView({
           </Button>
           {canWrite && (
             <>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={openUploadModal}
-                disabled={!data?.apps?.length}
-              >
-                <Upload className="h-3.5 w-3.5" />
-                Envoyer vers Drive
-              </Button>
+              {isNativeAndroid && !driveConnected ? (
+                <a
+                  href="https://drive.google.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Ouvrir Drive
+                </a>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={openUploadModal}
+                  disabled={!data?.apps?.length}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Envoyer vers Drive
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="primary"
@@ -824,12 +837,29 @@ export function DownloadTrackerView({
       {isLocalMode && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="min-w-0 flex-1">
-            <strong>Mode local actif :</strong>{' '}
+            <strong>{isNativeAndroid ? 'Mode APK local :' : 'Mode local actif :'}</strong>{' '}
             {isNativeAndroid
-              ? 'la connexion Google par pop-up Firebase n’est pas prise en charge dans l’APK Android. Gérez vos applications et liens Google Drive directement ici (ou ouvrez la version web pour l’OAuth Drive et les liens courts /d/code).'
+              ? 'ajoutez vos fichiers par lien de partage Google Drive ici. La connexion Google native dans l’APK nécessite l’enregistrement de com.appforge.studiobusiness et du SHA-1 de signature dans Firebase.'
               : 'vous pouvez gérer vos applications et liens Google Drive immédiatement. Connectez Google pour activer le serveur de liens courts /d/code, le filtrage anti-bot et le parcours Google Drive.'}
           </div>
-          {!isNativeAndroid && (
+          {isNativeAndroid ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {webAppUrl && (
+                <a
+                  href={webAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-amber-700 px-2.5 text-xs font-medium text-white transition hover:bg-amber-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Ouvrir version web
+                </a>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => setTab('settings')}>
+                Guide APK
+              </Button>
+            </div>
+          ) : (
             <Button size="sm" variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
               <Cloud className="h-3.5 w-3.5" />
               {aiAuthBusy ? 'Connexion…' : 'Se connecter avec Google'}
@@ -1217,26 +1247,53 @@ export function DownloadTrackerView({
               <SearchBar value={fileSearch} onChange={setFileSearch} placeholder="Rechercher un fichier…" />
               {canWrite && (
                 <>
+                  {isNativeAndroid && !driveConnected ? (
+                    <>
+                      <a
+                        href="https://drive.google.com"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        Ouvrir Google Drive
+                      </a>
+                      {webAppUrl && (
+                        <a
+                          href={webAppUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Cloud className="h-3.5 w-3.5" />
+                          Version web
+                        </a>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => (driveConnected ? void handleOpenDriveBrowser() : void handleConnectDrive())}
+                        disabled={driveBusy}
+                      >
+                        <Cloud className="h-3.5 w-3.5" />
+                        {driveConnected ? 'Parcourir Drive' : 'Connecter Drive'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={!data?.apps.length}
+                        onClick={openUploadModal}
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Envoyer vers Drive
+                      </Button>
+                    </>
+                  )}
                   <Button
                     size="sm"
-                    variant="secondary"
-                    onClick={() => (driveConnected ? void handleOpenDriveBrowser() : void handleConnectDrive())}
-                    disabled={driveBusy}
-                  >
-                    <Cloud className="h-3.5 w-3.5" />
-                    {driveConnected ? 'Parcourir Drive' : 'Connecter Drive'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={!data?.apps.length}
-                    onClick={openUploadModal}
-                  >
-                    <Upload className="h-3.5 w-3.5" /> Envoyer vers Drive
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
+                    variant={isNativeAndroid && !driveConnected ? 'primary' : 'secondary'}
                     disabled={!data?.apps.length}
                     onClick={() => {
                       setEditingFile(null);
@@ -1793,6 +1850,37 @@ export function DownloadTrackerView({
                   <Button size="sm" variant="secondary" onClick={handleDisconnectDrive}>
                     <LogOut className="h-3.5 w-3.5" /> Déconnecter Drive
                   </Button>
+                </div>
+              </div>
+            ) : isNativeAndroid ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
+                  <strong>Connexion Google native requise sur APK :</strong> Google interdit les fenêtres pop-up OAuth dans Android WebView.
+                  <ol className="mt-2 list-decimal space-y-1 pl-4">
+                    <li>Dans la dernière release GitHub, copiez l’empreinte <strong>Certificat SHA-1</strong>.</li>
+                    <li>Ajoutez l’application Android <code className="font-mono">com.appforge.studiobusiness</code> avec ce SHA-1 dans Firebase Console.</li>
+                    <li>En attendant, collez vos liens Google Drive dans <strong>Fichiers → Ajouter par lien</strong>.</li>
+                  </ol>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href="https://drive.google.com"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white transition hover:bg-blue-700"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Ouvrir Google Drive
+                  </a>
+                  {webAppUrl && (
+                    <a
+                      href={webAppUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <Cloud className="h-3.5 w-3.5" /> Ouvrir la version web
+                    </a>
+                  )}
                 </div>
               </div>
             ) : (

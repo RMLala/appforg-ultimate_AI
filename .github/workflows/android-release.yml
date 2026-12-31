@@ -323,6 +323,7 @@ jobs:
           printf '%s\n' "$VERIFY_OUT"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" <<< "$VERIFY_OUT" || { echo "ERREUR: signature v2 absente"; exit 1; }
           CERT_SHA256=$(grep "Signer #1 certificate SHA-256 digest:" <<< "$VERIFY_OUT" | head -n 1 | awk '{print $NF}')
+          CERT_SHA1=$(grep "Signer #1 certificate SHA-1 digest:" <<< "$VERIFY_OUT" | head -n 1 | awk '{print $NF}')
 
           # Vérifier V1 avec min-sdk-version 21 (à API 24+, apksigner ignore volontairement V1 et affiche false)
           if VERIFY_V1_OUT=$("$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 21 --verbose "$SIGNED_APK" 2>&1) && grep -q "Verified using v1 scheme (JAR signing): true" <<< "$VERIFY_V1_OUT"; then
@@ -343,6 +344,7 @@ jobs:
           SDK_LINE=$(grep -E "^sdkVersion:" <<< "$BADGING" | sed -n '1p')
           TARGET_LINE=$(grep -E "^targetSdkVersion:" <<< "$BADGING" | sed -n '1p')
           echo "cert_sha256=$CERT_SHA256" >> "$GITHUB_OUTPUT"
+          echo "cert_sha1=$CERT_SHA1" >> "$GITHUB_OUTPUT"
           echo "pkg_line=$BADGING_PKG" >> "$GITHUB_OUTPUT"
           echo "sdk_line=$SDK_LINE · $TARGET_LINE" >> "$GITHUB_OUTPUT"
           sha256sum "$SIGNED_APK"
@@ -368,7 +370,7 @@ jobs:
           APK_NAME="appforge-studio-${{ steps.meta.outputs.version }}-release-signed.apk"
           APK_FILE="android/app/build/outputs/apk/release/$APK_NAME"
           SHA256=$(sha256sum "$APK_FILE" | awk '{print $1}')
-          NOTES="APK Android Release signé ($RELEASE_TAG · build #${{ github.run_number }} · versionCode ${{ steps.meta.outputs.version_code }} · targetSdk 35 compatible Android 7 à 16) — téléchargement direct en \`.apk\` sans ZIP. SHA-256 : \`$SHA256\` · Certificat SHA-256 : \`${{ steps.verify.outputs.cert_sha256 }}\`"
+          NOTES="APK Android Release signé ($RELEASE_TAG · build #${{ github.run_number }} · versionCode ${{ steps.meta.outputs.version_code }} · targetSdk 35 compatible Android 7 à 16) — téléchargement direct en \`.apk\` sans ZIP. SHA-256 : \`$SHA256\` · Certificat SHA-1 (Firebase) : \`${{ steps.verify.outputs.cert_sha1 }}\` · Certificat SHA-256 : \`${{ steps.verify.outputs.cert_sha256 }}\`"
 
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$APK_FILE" --clobber
@@ -394,6 +396,7 @@ jobs:
             echo "- Package : \`${{ steps.verify.outputs.pkg_line }}\`"
             echo "- SDK : \`${{ steps.verify.outputs.sdk_line }}\`"
             echo "- APK direct (Releases, sans ZIP) : [$APK_NAME]($DIRECT_URL)"
+            echo "- Certificat SHA-1 (Firebase Android Auth) : \`${{ steps.verify.outputs.cert_sha1 }}\`"
             echo "- Certificat SHA-256 : \`${{ steps.verify.outputs.cert_sha256 }}\`"
             echo "- SHA-256 APK : \`$SHA256\`"
             echo "- Important : si une ancienne version signée avec une autre clé est déjà installée sur le téléphone, désinstallez-la avant d'installer ce nouvel APK."
