@@ -5,20 +5,29 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+function detectIsStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    Boolean(window.matchMedia?.('(display-mode: standalone)').matches) ||
+    Boolean(window.matchMedia?.('(display-mode: fullscreen)').matches) ||
+    Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+  );
+}
+
+function detectIsCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  return Boolean(cap?.isNativePlatform?.());
+}
+
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    return (
-      window.matchMedia?.('(display-mode: standalone)').matches ||
-      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
-    );
-  });
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectIsStandalone());
+  const isCapacitorNative = detectIsCapacitorNative();
 
-  const isIosSafari =
-    typeof window !== 'undefined' &&
-    /iphone|ipad|ipod/i.test(window.navigator.userAgent) &&
-    !/crios|fxios/i.test(window.navigator.userAgent);
+  const ua = typeof window !== 'undefined' ? window.navigator.userAgent : '';
+  const isIosSafari = /iphone|ipad|ipod/i.test(ua) && !/crios|fxios/i.test(ua);
+  const isAndroid = /android/i.test(ua);
 
   useEffect(() => {
     const onBeforeInstall = (e: Event) => {
@@ -29,11 +38,19 @@ export function usePWAInstall() {
       setIsInstalled(true);
       setDeferredPrompt(null);
     };
+
+    const mql = window.matchMedia?.('(display-mode: standalone)');
+    const onDisplayModeChange = () => {
+      setIsInstalled(detectIsStandalone());
+    };
+
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
+    mql?.addEventListener?.('change', onDisplayModeChange);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
+      mql?.removeEventListener?.('change', onDisplayModeChange);
     };
   }, []);
 
@@ -48,10 +65,16 @@ export function usePWAInstall() {
     return outcome;
   }, [deferredPrompt]);
 
+  const hidden = isInstalled || isCapacitorNative;
+
   return {
-    canPrompt: Boolean(deferredPrompt) && !isInstalled,
+    canPrompt: Boolean(deferredPrompt) && !hidden,
     isInstalled,
-    isIosGuideAvailable: isIosSafari && !isInstalled,
+    isCapacitorNative,
+    isAndroid,
+    isIosSafari,
+    isIosGuideAvailable: isIosSafari && !hidden,
+    showInstallOption: !hidden,
     install,
   };
 }

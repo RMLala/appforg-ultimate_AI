@@ -46,6 +46,7 @@ import {
   LICENSE_MODES,
   LICENSE_PLAN_LABELS,
   LICENSE_PLANS,
+  parseFlexibleTimestamp,
   trialDurationLabel,
   validateLicenseEmission,
   validateProductPolicy,
@@ -94,11 +95,13 @@ import type {
   MemberRecord,
   WorkspaceState,
 } from '../types';
+import { ProductIcon } from './ProductIcon';
 import {
   Button,
   ConfirmModal,
   EmptyState,
   Field,
+  FormulaTooltip,
   Input,
   KpiCard,
   Modal,
@@ -160,8 +163,10 @@ export function LicensesView({
   onCreateLocalLicense,
   onUpdateLocalLicense,
   onDeleteLocalLicense,
+  onAuditLicenseEvent,
   onSyncCfLicensesToLocal,
   onSyncCfAppsToCatalogue,
+  onCfAppsChange,
   onPrintLicense,
   onShareLicense,
   onOpenAssistant,
@@ -175,7 +180,9 @@ export function LicensesView({
   onCfSessionChange: (next: CfSession) => void;
   onSaveWorkerUrl?: (url: string) => Promise<boolean>;
   onCreateLocalLicense: (d: {
-    productId: string;
+    productId?: string;
+    productCodeOverride?: string;
+    productNameOverride?: string;
     clientId?: string;
     orderId?: string;
     invoiceId?: string;
@@ -183,7 +190,7 @@ export function LicensesView({
     cfLicenseId?: string;
     type: LicensePlan;
     licenseMode: LicenseMode;
-    maxDevices: string;
+    maxDevices?: string;
     cloudEnabled: boolean;
     cloudQuotaBytes: string;
     cloudRequestsDay: string;
@@ -198,8 +205,10 @@ export function LicensesView({
     comment: string
   ) => Promise<boolean>;
   onDeleteLocalLicense?: (id: string) => Promise<boolean>;
+  onAuditLicenseEvent?: (action: string, targetLabel: string) => Promise<void>;
   onSyncCfLicensesToLocal?: (cfLicenses: CfLicense[], cfApps: CfApp[]) => Promise<{ imported: number; updated: number; createdProducts: number; createdClients: number }>;
   onSyncCfAppsToCatalogue?: (cfApps: CfApp[]) => Promise<{ created: number; updated: number }>;
+  onCfAppsChange?: (apps: CfApp[]) => void;
   onPrintLicense: (lic: LicenseRecord) => void;
   onShareLicense?: (lic: LicenseRecord) => void;
   onOpenAssistant?: (initialPrompt: string) => void;
@@ -245,6 +254,9 @@ export function LicensesView({
   const [cfPlanFilter, setCfPlanFilter] = useState('tous');
   const [cfSort, setCfSort] = useState<'recent' | 'product' | 'expiry_asc' | 'activations_desc'>('recent');
   const [showCfFilters, setShowCfFilters] = useState(false);
+  const [trialActiveOnly, setTrialActiveOnly] = useState(true);
+  const [trialAppFilter, setTrialAppFilter] = useState('');
+  const [qTrial, setQTrial] = useState('');
 
   // Saved issued CF license codes on this device (for instant viewing & copying)
   const [issuedCfCodes, setIssuedCfCodes] = useState<Record<string, string>>(() => readIssuedCfCodes());
@@ -267,7 +279,13 @@ export function LicensesView({
   const [issuedCodeModal, setIssuedCodeModal] = useState<{ code: string; customer: string; productId: string; mode: string; plan: string } | null>(null);
   const [cloudQuotaModal, setCloudQuotaModal] = useState<{ cfId: string; label: string; data: CfCloudEntitlements } | null>(null);
   const [revokeModal, setRevokeModal] = useState<{ kind: 'local' | 'cf'; id: string; label: string } | null>(null);
-  const [deleteModal, setDeleteModal] = useState<{ kind: 'local' | 'cf'; id: string; label: string } | null>(null);
+  const [deleteModal, setDeleteModal] = useState<
+    | { kind: 'local'; id: string; label: string; status?: string }
+    | { kind: 'cf'; id: string; label: string; status?: string; lic?: CfLicense }
+    | { kind: 'bulk_local_revoked'; count: number }
+    | { kind: 'bulk_cf_revoked'; count: number }
+    | null
+  >(null);
   const [policyEdit, setPolicyEdit] = useState<CfAppPolicy | null>(null);
   const [newCfAppOpen, setNewCfAppOpen] = useState(false);
   const [localDetail, setLocalDetail] = useState<LicenseRecord | null>(null);
@@ -325,6 +343,7 @@ export function LicensesView({
     try {
       const apps = await fetchCfApps(sess);
       setCfApps(apps);
+      onCfAppsChange?.(apps);
       if (!quiet) notify(`${apps.length} application(s) lue(s) depuis Cloudflare D1.`, 'ok');
       return apps;
     } catch (e) {
@@ -355,11 +374,20 @@ export function LicensesView({
     const sess = sessionOverride || cfSession;
     setCfBusy(true);
     try {
-      const [apps, lics] = await Promise.all([fetchCfApps(sess), fetchCfLicenses(sess, undefined)]);
+      const [apps, lics, trials] = await Promise.all([
+        fetchCfApps(sess),
+        fetchCfLicenses(sess, undefined),
+        fetchCfTrials(sess).catch(() => [] as CfTrial[]),
+      ]);
       setCfApps(apps);
+      onCfAppsChange?.(apps);
       setCfLicenses(lics);
+      setCfTrials(trials);
       if (!quiet) {
-        notify(`Cloudflare D1 synchronisé : ${apps.length} application(s), ${lics.length} licence(s).`, 'ok');
+        notify(
+          `Cloudflare D1 synchronisé : ${apps.length} application(s), ${lics.length} licence(s), ${trials.length} essai(s).`,
+          'ok'
+        );
       }
     } catch (e) {
       notify(e instanceof Error ? e.message : 'Erreur Worker.', 'err');
@@ -589,6 +617,192 @@ export function LicensesView({
     return base;
   }, [cfLicenses]);
 
+  const cfRevokedLicenses = useMemo(
+    () => cfLicenses.filter((l) => l.status.toLowerCase().includes('revok') || l.status.toLowerCase().includes('révoq')),
+    [cfLicenses]
+  );
+
+  // Unified 7-day trials view (Cloudflare D1 server trials + local "essai 7 jours" dossiers)
+  const mergedTrials = useMemo(() => {
+    const now = Date.now();
+    const resolveProduct = (pid: string) => {
+      const code = pid.trim().toUpperCase();
+      return state.products.find((p) => p.identifiant.toUpperCase() === code);
+    };
+    const resolveAppName = (pid: string) => {
+      const code = pid.trim().toUpperCase();
+      return (
+        cfApps.find((a) => a.productId.toUpperCase() === code)?.name ||
+        resolveProduct(code)?.name ||
+        code ||
+        'Application'
+      );
+    };
+    const isTrialActive = (status: string, expiresAt?: string) => {
+      const st = String(status || '').toLowerCase();
+      if (st.includes('expir') || st.includes('revok') || st.includes('révoq') || st.includes('end') || st.includes('cancel') || st.includes('suspend')) {
+        return false;
+      }
+      if (expiresAt) {
+        const expMs = expiresAt.length === 10 ? new Date(`${expiresAt}T23:59:59Z`).getTime() : parseFlexibleTimestamp(expiresAt);
+        if (Number.isFinite(expMs) && expMs < now) return false;
+      }
+      return true;
+    };
+    const formatRemaining = (expiresAt?: string, active = true) => {
+      if (!active) return 'Terminé / expiré';
+      if (!expiresAt) return 'Actif (7 j)';
+      const expMs = expiresAt.length === 10 ? new Date(`${expiresAt}T23:59:59Z`).getTime() : parseFlexibleTimestamp(expiresAt);
+      if (!Number.isFinite(expMs)) return 'Actif (7 j)';
+      const diffHours = Math.max(0, Math.round((expMs - now) / (1000 * 60 * 60)));
+      const days = Math.floor(diffHours / 24);
+      const hours = diffHours % 24;
+      if (days > 0) return `${days} j ${hours} h`;
+      return `${hours} h`;
+    };
+
+    const items: Array<{
+      key: string;
+      source: 'Cloudflare D1' | 'Local';
+      productId: string;
+      appName: string;
+      productIcon?: string;
+      productCategory?: string;
+      holderOrDevice: string;
+      durationLabel: string;
+      startedAt: string;
+      expiresAt: string;
+      active: boolean;
+      status: string;
+      remainingLabel: string;
+      count: number;
+    }> = [];
+
+    cfTrials.forEach((tr, idx) => {
+      const pid = String(tr.productId || '').toUpperCase();
+      const prod = resolveProduct(pid);
+      const startedAt = String(tr.startedAt || '');
+      const expiresAt = String(tr.expiresAt || '');
+      const status = String(tr.status || 'active');
+      const active = isTrialActive(status, expiresAt);
+      const count = typeof tr.trialCount === 'number' && tr.trialCount > 1 ? Math.round(tr.trialCount) : 1;
+      items.push({
+        key: `cf-tr-${pid}-${tr.installationHash || idx}`,
+        source: 'Cloudflare D1',
+        productId: pid || '—',
+        appName: resolveAppName(pid),
+        productIcon: prod?.icon,
+        productCategory: prod?.category,
+        holderOrDevice: tr.deviceName || (tr.installationHash ? `Appareil ${tr.installationHash.slice(0, 12)}` : 'Installation D1'),
+        durationLabel: trialDurationLabel(tr),
+        startedAt,
+        expiresAt,
+        active,
+        status: active ? 'actif' : status || 'expiré',
+        remainingLabel: formatRemaining(expiresAt, active),
+        count,
+      });
+    });
+
+    state.licenses
+      .filter((l) => l.type === 'essai 7 jours')
+      .forEach((l) => {
+        const pid = (l.productCode || l.productId || '').toUpperCase();
+        const prod = resolveProduct(pid);
+        const active = l.status === 'active' && isTrialActive(l.status, l.expiresAt);
+        items.push({
+          key: `local-tr-${l.id}`,
+          source: 'Local',
+          productId: pid || '—',
+          appName: l.productName || resolveAppName(pid),
+          productIcon: prod?.icon,
+          productCategory: prod?.category,
+          holderOrDevice: `${l.number} · ${clientName(l.clientId)}`,
+          durationLabel: 'Essai 7 jours',
+          startedAt: l.issuedAt || '',
+          expiresAt: l.expiresAt || '',
+          active,
+          status: active ? 'actif' : l.status,
+          remainingLabel: formatRemaining(l.expiresAt, active),
+          count: 1,
+        });
+      });
+
+    return items.sort((a, b) => {
+      if (a.active !== b.active) return a.active ? -1 : 1;
+      return (b.startedAt || '').localeCompare(a.startedAt || '');
+    });
+  }, [cfTrials, cfApps, state.licenses, state.products, state.clients]);
+
+  const totalTrialsCount = useMemo(() => mergedTrials.reduce((s, t) => s + t.count, 0), [mergedTrials]);
+  const activeTrialsCount = useMemo(
+    () => mergedTrials.filter((t) => t.active).reduce((s, t) => s + t.count, 0),
+    [mergedTrials]
+  );
+
+  const trialAppSummaries = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        productId: string;
+        appName: string;
+        productIcon?: string;
+        productCategory?: string;
+        sources: Set<string>;
+        activeCount: number;
+        expiredCount: number;
+        totalCount: number;
+        latestStart: string;
+        nearestExpiry: string;
+        latestExpiry: string;
+      }
+    >();
+    for (const tr of mergedTrials) {
+      const cur = map.get(tr.productId) || {
+        productId: tr.productId,
+        appName: tr.appName,
+        productIcon: tr.productIcon,
+        productCategory: tr.productCategory,
+        sources: new Set<string>(),
+        activeCount: 0,
+        expiredCount: 0,
+        totalCount: 0,
+        latestStart: '',
+        nearestExpiry: '',
+        latestExpiry: '',
+      };
+      cur.sources.add(tr.source);
+      cur.totalCount += tr.count;
+      if (tr.active) {
+        cur.activeCount += tr.count;
+        if (tr.expiresAt && (!cur.nearestExpiry || tr.expiresAt < cur.nearestExpiry)) {
+          cur.nearestExpiry = tr.expiresAt;
+        }
+      } else {
+        cur.expiredCount += tr.count;
+      }
+      if (tr.startedAt && (!cur.latestStart || tr.startedAt > cur.latestStart)) cur.latestStart = tr.startedAt;
+      if (tr.expiresAt && (!cur.latestExpiry || tr.expiresAt > cur.latestExpiry)) cur.latestExpiry = tr.expiresAt;
+      map.set(tr.productId, cur);
+    }
+    const all = Array.from(map.values()).map((r) => ({
+      ...r,
+      displayExpiry: r.nearestExpiry || r.latestExpiry,
+    }));
+    const filtered = trialActiveOnly ? all.filter((r) => r.activeCount > 0) : all;
+    return filtered.sort((a, b) => b.activeCount - a.activeCount || b.totalCount - a.totalCount || a.appName.localeCompare(b.appName, 'fr'));
+  }, [mergedTrials, trialActiveOnly]);
+
+  const filteredTrials = useMemo(() => {
+    const term = qTrial.trim().toLowerCase();
+    return mergedTrials.filter((tr) => {
+      if (trialActiveOnly && !tr.active) return false;
+      if (trialAppFilter && tr.productId !== trialAppFilter) return false;
+      if (!term) return true;
+      return [tr.productId, tr.appName, tr.holderOrDevice, tr.source, tr.status].join(' ').toLowerCase().includes(term);
+    });
+  }, [mergedTrials, trialActiveOnly, trialAppFilter, qTrial]);
+
   const filteredCfLicenses = useMemo(() => {
     const term = qCf.trim().toLowerCase();
     const list = cfLicenses.filter((l) => {
@@ -738,17 +952,23 @@ export function LicensesView({
         </div>
       </div>
 
-      {/* Compact Enriched Clickable KPI Grid */}
-      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-        <button
-          type="button"
+      {/* Compact Enriched Clickable KPI Grid with Formula Tooltips */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-4">
+        <KpiCard
+          label="Actives (local)"
+          value={activeLocalCount}
+          sub={`Sur ${state.licenses.length} dossier(s)`}
+          tone="ok"
+          formula="Nombre de licences locales au statut « active »."
+          clickHint="Filtrer →"
           onClick={() => jumpLocalFiltered({ status: 'active' })}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Actives (local)" value={activeLocalCount} sub={`Sur ${state.licenses.length} dossier(s)`} tone="ok" />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Cloudflare D1"
+          value={workerConnected ? cfLicenses.length : '—'}
+          sub={workerConnected ? `${cfLicenses.filter((l) => l.status.toLowerCase() === 'active').length} active(s)` : 'Connecter Worker'}
+          formula="Licences enregistrées en base serveur Cloudflare D1."
+          clickHint={workerConnected ? 'Voir D1 →' : 'Connexion →'}
           onClick={() => {
             if (!workerConnected) {
               setTab('auth');
@@ -760,61 +980,58 @@ export function LicensesView({
               setTab('cf_licenses');
             }
           }}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard
-            label="Cloudflare D1"
-            value={workerConnected ? cfLicenses.length : '—'}
-            sub={workerConnected ? `${cfLicenses.filter((l) => l.status.toLowerCase() === 'active').length} active(s) · cliquer` : 'Connecter Worker'}
-          />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Collaboratives"
+          value={collabCount}
+          sub="Workspace partagé"
+          formula="Licences actives en mode collaborative (multi-utilisateurs + Cloud)."
+          clickHint="Filtrer →"
           onClick={() => jumpLocalFiltered({ mode: 'collaborative', status: 'active' })}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Collaboratives" value={collabCount} sub="Workspace partagé" />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Expirant ≤ 30 j"
+          value={expiringCount}
+          sub={`${expiringLicensesList.length} à suivre`}
+          tone={expiringCount > 0 ? 'warn' : 'neutral'}
+          formula="Licences actives dont dateExpiration − aujourd’hui ≤ 30 jours."
+          clickHint="Suivi →"
           onClick={() => setTab('renewals')}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard
-            label="Expirant ≤ 30 j"
-            value={expiringCount}
-            sub={`${expiringLicensesList.length} à suivre`}
-            tone={expiringCount > 0 ? 'warn' : 'neutral'}
-          />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Owner / Tests / Gratuit"
+          value={internalFreeCount}
+          sub="Sans paiement requis"
+          formula="OWNER MASTER + Test interne 1j + attributions gratuites (famille/interne)."
+          clickHint="Filtrer →"
           onClick={() => jumpLocalFiltered({ plan: 'internal' })}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Owner / Tests / Gratuit" value={internalFreeCount} sub="Sans paiement requis" />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Révoquées"
+          value={revokedCount}
+          sub="Nettoyage possible"
+          tone={revokedCount > 0 ? 'bad' : 'neutral'}
+          formula="Licences révoquées (supprimables définitivement avec trace d’audit)."
+          clickHint="Filtrer →"
           onClick={() => jumpLocalFiltered({ status: 'révoquée' })}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Révoquées" value={revokedCount} sub="Cliquer pour filtrer" tone={revokedCount > 0 ? 'bad' : 'neutral'} />
-        </button>
-        <button
-          type="button"
+        />
+        <KpiCard
+          label="Apps D1"
+          value={workerConnected ? cfApps.length : '—'}
+          sub="Politiques Cloud"
+          formula="Applications déclarées sur Cloudflare Admin D1 et leurs plafonds utilisateurs/appareils."
+          clickHint={workerConnected ? 'Politiques →' : 'Connexion →'}
           onClick={() => (workerConnected ? setTab('cf_policies') : setTab('auth'))}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Apps D1" value={workerConnected ? cfApps.length : '—'} sub="Politiques Cloud" />
-        </button>
-        <button
-          type="button"
-          onClick={() => (workerConnected ? setTab('cf_trials') : setTab('auth'))}
-          className="text-left transition-transform active:scale-[0.99] rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-        >
-          <KpiCard label="Essais 7 j (D1)" value={workerConnected ? cfTrials.length : '—'} sub="Horodatage serveur" />
-        </button>
+        />
+        <KpiCard
+          label="Essais 7 j actifs"
+          value={activeTrialsCount}
+          sub={`${trialAppSummaries.length} app(s) suivie(s)`}
+          tone={activeTrialsCount > 0 ? 'ok' : 'neutral'}
+          formula="Essai 7 j = 168 h depuis startedAt serveur Worker (ou expirant > maintenant)."
+          clickHint="Tableau →"
+          onClick={() => setTab('cf_trials')}
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -825,7 +1042,7 @@ export function LicensesView({
             { id: 'dossiers', label: 'Licences locales', count: state.licenses.length },
             { id: 'cf_licenses', label: 'Cloudflare D1', count: cfLicenses.length },
             { id: 'cf_policies', label: 'Politiques Apps', count: cfApps.length },
-            { id: 'cf_trials', label: 'Essais 7 j', count: cfTrials.length },
+            { id: 'cf_trials', label: 'Essais 7 j', count: activeTrialsCount },
             { id: 'renewals', label: 'Renouvellements', count: expiringLicensesList.length + inactiveClientsList.length },
             { id: 'auth', label: 'Connexion Worker' },
             { id: 'rules', label: 'Règles V3' },
@@ -835,6 +1052,15 @@ export function LicensesView({
           {tab === 'dossiers' && (
             <>
               <Button size="sm" variant="secondary" onClick={exportCsv}><Download className="h-3.5 w-3.5" /> CSV</Button>
+              {canWrite && revokedCount > 0 && onDeleteLocalLicense && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => setDeleteModal({ kind: 'bulk_local_revoked', count: revokedCount })}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Purger révoquées ({revokedCount})
+                </Button>
+              )}
               {canWrite && (
                 <Button size="sm" variant="primary" onClick={() => setNewLocalOpen(true)}>
                   <Plus className="h-3.5 w-3.5" /> Nouvelle licence
@@ -847,6 +1073,15 @@ export function LicensesView({
               {onSyncCfLicensesToLocal && cfLicenses.length > 0 && (
                 <Button size="sm" variant="secondary" disabled={syncBusy} onClick={() => void handleBulkSyncCfToLocal()}>
                   <Download className="h-3.5 w-3.5" /> {syncBusy ? 'Import…' : 'Tout importer D1 → Local'}
+                </Button>
+              )}
+              {cfRevokedLicenses.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={() => setDeleteModal({ kind: 'bulk_cf_revoked', count: cfRevokedLicenses.length })}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Purger révoquées D1 ({cfRevokedLicenses.length})
                 </Button>
               )}
               <Button size="sm" variant="primary" onClick={() => setNewCfLicenseOpen(true)}>
@@ -1154,7 +1389,17 @@ export function LicensesView({
                     <th className="px-4 py-2.5 font-medium">Dossier / Code licence</th>
                     <th className="px-4 py-2.5 font-medium">Application</th>
                     <th className="px-4 py-2.5 font-medium">Client</th>
-                    <th className="px-4 py-2.5 font-medium">Formule & Mode V3</th>
+                    <th className="px-4 py-2.5 font-medium">
+                      <span className="inline-flex items-center gap-1">
+                        Formule et Mode V3
+                        <FormulaTooltip
+                          title="Formules de licences"
+                          formula="Essai 7j = 168 h · Test interne = 1 j · Mensuelle = 30 j · Annuelle = 365 j · À vie / OWNER MASTER = sans expiration"
+                          note="OWNER MASTER débloque le mode admin multi-appareils sans preuve de paiement."
+                          align="left"
+                        />
+                      </span>
+                    </th>
                     <th className="px-4 py-2.5 font-medium">Cloud</th>
                     <th className="px-4 py-2.5 font-medium">Expiration</th>
                     <th className="px-4 py-2.5 font-medium">Statut</th>
@@ -1216,11 +1461,19 @@ export function LicensesView({
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => setDeleteModal({ kind: 'local', id: l.id, label: `${l.number} (${l.productName})` })}
-                                title="Supprimer définitivement"
+                                onClick={() =>
+                                  setDeleteModal({
+                                    kind: 'local',
+                                    id: l.id,
+                                    label: `${l.number} (${l.productName})`,
+                                    status: l.status,
+                                  })
+                                }
+                                title="Supprimer définitivement (avec mention dans l’historique)"
                                 className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
+                                {l.status === 'révoquée' && <span className="ml-1 hidden xl:inline">Supprimer</span>}
                               </Button>
                             )}
                           </div>
@@ -1400,11 +1653,22 @@ export function LicensesView({
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() => setDeleteModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}` })}
-                                  title="Supprimer définitivement sur Cloudflare D1"
+                                  onClick={() =>
+                                    setDeleteModal({
+                                      kind: 'cf',
+                                      id: lic.id,
+                                      label: `${lic.productId} · ${lic.customerName}`,
+                                      status: lic.status,
+                                      lic,
+                                    })
+                                  }
+                                  title="Supprimer définitivement sur Cloudflare D1 (avec mention dans l’historique)"
                                   className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
+                                  {(lic.status.toLowerCase().includes('revok') || lic.status.toLowerCase().includes('révoq')) && (
+                                    <span className="ml-1 hidden xl:inline">Supprimer</span>
+                                  )}
                                 </Button>
                               )}
                             </div>
@@ -1467,57 +1731,317 @@ export function LicensesView({
         )
       )}
 
-      {/* TAB 4: Trials (168h / 7 days) & Usage */}
+      {/* TAB 4: Trials (168h / 7 days) per Application & Usage */}
       {tab === 'cf_trials' && (
-        !workerConnected ? (
-          <EmptyState title="Connexion Cloudflare requise" description="Connectez-vous au Worker pour consulter les essais 7 jours (168 h) et les quotas." />
-        ) : (
-          <div className="space-y-4">
-            <Button size="sm" variant="secondary" onClick={loadCfTrialsAndUsage} disabled={cfBusy}>
-              <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Charger essais & quotas
-            </Button>
-            {cfTrials.length > 0 && (
-              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                <table className="w-full min-w-[600px] text-left text-sm">
-                  <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                    <tr>
-                      <th className="px-4 py-2.5 font-medium">Product ID</th>
-                      <th className="px-4 py-2.5 font-medium">Durée serveur</th>
-                      <th className="px-4 py-2.5 font-medium">Démarré</th>
-                      <th className="px-4 py-2.5 font-medium">Expire</th>
-                      <th className="px-4 py-2.5 font-medium">Statut</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {cfTrials.map((tr, i) => (
-                      <tr key={i}>
-                        <td className="px-4 py-2.5 font-mono text-xs">{String(tr.productId || '—')}</td>
-                        <td className="px-4 py-2.5 text-xs font-medium">{trialDurationLabel(tr)}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs">{dateFr(String(tr.startedAt || ''))}</td>
-                        <td className="px-4 py-2.5 font-mono text-xs">{dateFr(String(tr.expiresAt || ''))}</td>
-                        <td className="px-4 py-2.5 text-xs">{String(tr.status || '—')}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {cfUsage && (
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <SectionCard title="Usage journalier (brut D1)">
-                  <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
-                    {JSON.stringify(cfUsage.usage, null, 2)}
-                  </pre>
-                </SectionCard>
-                <SectionCard title="Quotas configurés (brut D1)">
-                  <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
-                    {JSON.stringify(cfUsage.quotas, null, 2)}
-                  </pre>
-                </SectionCard>
-              </div>
-            )}
+        <div className="space-y-4">
+          {/* KPI strip essais 7j & téléchargements (cliquables + formules) */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <KpiCard
+              label="Essais 7j actifs"
+              value={activeTrialsCount}
+              sub="En période d’essai en cours"
+              tone="ok"
+              formula="Essais dont expiresAt > maintenant (durée serveur Worker : 168 h)."
+              clickHint="Actifs →"
+              onClick={() => {
+                setTrialActiveOnly(true);
+                setTrialAppFilter('');
+              }}
+            />
+            <KpiCard
+              label="Total téléchargements / essais"
+              value={totalTrialsCount}
+              sub={`${Math.max(0, totalTrialsCount - activeTrialsCount)} terminé(s) / expiré(s)`}
+              formula="Total = Σ Essais 7j (actifs + expirés) remontés par D1 et licences essai locales."
+              clickHint="Voir tout →"
+              onClick={() => {
+                setTrialActiveOnly(false);
+                setTrialAppFilter('');
+              }}
+            />
+            <KpiCard
+              label="Applications suivies"
+              value={trialAppSummaries.length}
+              sub="Applications avec essai 7j"
+              formula="Nombre d’applications distinctes ayant au moins un téléchargement / essai."
+              clickHint="Réinitialiser →"
+              onClick={() => {
+                setTrialAppFilter('');
+                setQTrial('');
+              }}
+            />
+            <KpiCard
+              label="Source"
+              value={workerConnected ? 'D1 + Local' : 'Local'}
+              sub={workerConnected ? `${cfTrials.length} ligne(s) Worker D1` : 'Connecter Worker D1'}
+              formula="Fusion temps réel Cloudflare Worker D1 (/admin/trials) + dossiers locaux."
+              clickHint={workerConnected ? 'Actualiser →' : 'Connecter →'}
+              onClick={() => {
+                if (workerConnected) void loadCfTrialsAndUsage();
+                else setTab('auth');
+              }}
+            />
           </div>
-        )
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 text-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <SearchBar value={qTrial} onChange={setQTrial} placeholder="Rechercher app, Product ID, poste…" className="w-full sm:w-56" />
+              <Select aria-label="Application essai" className="h-8 text-xs sm:w-auto" value={trialAppFilter} onChange={(e) => setTrialAppFilter(e.target.value)}>
+                <option value="">Toutes applications</option>
+                {Array.from(new Set(mergedTrials.map((t) => t.productId))).sort().map((pid) => (
+                  <option key={pid} value={pid}>{pid}</option>
+                ))}
+              </Select>
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300">
+                <input type="checkbox" checked={trialActiveOnly} onChange={(e) => setTrialActiveOnly(e.target.checked)} />
+                <span>Essais actifs uniquement</span>
+              </label>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {workerConnected ? (
+                <Button size="sm" variant="secondary" onClick={loadCfTrialsAndUsage} disabled={cfBusy}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${cfBusy ? 'animate-spin' : ''}`} /> Actualiser essais D1 & quotas
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => setTab('auth')}>
+                  <Lock className="h-3.5 w-3.5" /> Connecter Worker D1
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Tableau récapitulatif : Essais 7j par application */}
+          <SectionCard
+            title={`Suivi des essais 7 jours par application (${trialAppSummaries.length})`}
+            subtitle={trialActiveOnly ? 'Nombre d’essais actifs, total téléchargements et dates début / expiration par application' : 'Tous les essais (actifs et expirés) regroupés par application'}
+          >
+            {trialAppSummaries.length > 0 ? (
+              <>
+                {/* Mobile cards: zero horizontal clipping */}
+                <div className="space-y-2.5 md:hidden">
+                  {trialAppSummaries.map((row) => (
+                    <div
+                      key={row.productId}
+                      className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{row.appName}</div>
+                            <div className="truncate font-mono text-[11px] text-slate-500">{row.productId} · {Array.from(row.sources).join(' + ')}</div>
+                          </div>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant={trialAppFilter === row.productId ? 'primary' : 'secondary'}
+                          onClick={() => setTrialAppFilter((prev) => (prev === row.productId ? '' : row.productId))}
+                        >
+                          {trialAppFilter === row.productId ? 'Tout' : 'Détail'}
+                        </Button>
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-2 text-xs dark:border-slate-700/80">
+                        <div>
+                          <div className="text-[11px] text-slate-500">Essais actifs / Total</div>
+                          <div className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {row.activeCount} actif(s) <span className="font-normal text-slate-500">/ {row.totalCount} total</span>
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500">Début · Expiration</div>
+                          <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                            {dateFr(row.latestStart)} → <span className="text-amber-700 dark:text-amber-400">{dateFr(row.displayExpiry)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[700px] text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Application / Product ID</th>
+                        <th className="px-3 py-2 font-medium">Source</th>
+                        <th className="px-3 py-2 text-right font-medium">Essais actifs</th>
+                        <th className="px-3 py-2 text-right font-medium">Total téléchargements</th>
+                        <th className="px-3 py-2 font-medium">Début le plus récent</th>
+                        <th className="px-3 py-2 font-medium">Prochaine expiration</th>
+                        <th className="px-3 py-2 text-right font-medium">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {trialAppSummaries.map((row) => (
+                        <tr key={row.productId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <ProductIcon icon={row.productIcon} category={row.productCategory} name={row.appName} productId={row.productId} size="sm" />
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-slate-100">{row.appName}</div>
+                                <div className="font-mono text-xs text-slate-500">{row.productId}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                            {Array.from(row.sources).join(' + ')}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {row.activeCount}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
+                            {row.totalCount}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
+                            {dateFr(row.latestStart)}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium text-amber-700 dark:text-amber-400">
+                            {dateFr(row.displayExpiry)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <Button
+                              size="sm"
+                              variant={trialAppFilter === row.productId ? 'primary' : 'ghost'}
+                              onClick={() => setTrialAppFilter((prev) => (prev === row.productId ? '' : row.productId))}
+                            >
+                              {trialAppFilter === row.productId ? 'Tout afficher' : 'Voir détail'}
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {workerConnected
+                  ? 'Aucun essai 7 jours actif trouvé pour ce filtre.'
+                  : 'Connectez le Worker Cloudflare pour charger les essais 7 j serveur (168 h) ou créez un dossier local essai 7 j.'}
+              </p>
+            )}
+          </SectionCard>
+
+          {/* Tableau détaillé des essais 7j */}
+          <SectionCard
+            title={`Détail des téléchargements & essais 7 jours (${filteredTrials.length})`}
+            subtitle="Dates de début, expiration exacte et temps restant par installation"
+          >
+            {filteredTrials.length > 0 ? (
+              <>
+                {/* Mobile cards: full visibility of app, device, start & expiry */}
+                <div className="space-y-2.5 md:hidden">
+                  {filteredTrials.map((tr) => (
+                    <div
+                      key={tr.key}
+                      className="rounded-xl border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <ProductIcon icon={tr.productIcon} category={tr.productCategory} name={tr.appName} productId={tr.productId} size="sm" />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
+                            <div className="truncate font-mono text-[11px] text-slate-500">{tr.productId} · {tr.holderOrDevice}</div>
+                          </div>
+                        </div>
+                        <StatusLabel label={tr.status} />
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-3 gap-2 border-t border-slate-100 pt-2 text-xs dark:border-slate-800">
+                        <div>
+                          <div className="text-[11px] text-slate-500">Début</div>
+                          <div className="font-mono tabular-nums text-slate-800 dark:text-slate-200">{dateFr(tr.startedAt)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500">Expire</div>
+                          <div className="font-mono tabular-nums font-medium text-amber-700 dark:text-amber-400">{dateFr(tr.expiresAt)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[11px] text-slate-500">Restant</div>
+                          <div className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">{tr.remainingLabel}</div>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                        <span>{tr.durationLabel}{tr.count > 1 ? ` · ${tr.count} essai(s)` : ''}</span>
+                        <span>{tr.source}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop table */}
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full min-w-[760px] text-left text-sm">
+                    <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Application / Product ID</th>
+                        <th className="px-3 py-2 font-medium">Poste / Installation</th>
+                        <th className="px-3 py-2 font-medium">Durée</th>
+                        <th className="px-3 py-2 font-medium">Date début</th>
+                        <th className="px-3 py-2 font-medium">Date expiration</th>
+                        <th className="px-3 py-2 font-medium">Temps restant</th>
+                        <th className="px-3 py-2 font-medium">Statut & Source</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredTrials.map((tr) => (
+                        <tr key={tr.key} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-2.5">
+                              <ProductIcon icon={tr.productIcon} category={tr.productCategory} name={tr.appName} productId={tr.productId} size="sm" />
+                              <div>
+                                <div className="font-semibold text-slate-900 dark:text-slate-100">{tr.appName}</div>
+                                <div className="font-mono text-xs text-slate-500">{tr.productId}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300">
+                            {tr.holderOrDevice}
+                            {tr.count > 1 && <span className="ml-1.5 font-mono text-slate-500">({tr.count})</span>}
+                          </td>
+                          <td className="px-3 py-2.5 text-xs font-medium">{tr.durationLabel}</td>
+                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums">
+                            {dateFr(tr.startedAt)}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums font-medium">
+                            {dateFr(tr.expiresAt)}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-xs tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {tr.remainingLabel}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <StatusLabel label={tr.status} />
+                            <div className="mt-0.5 text-[10px] text-slate-500">{tr.source}</div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : (
+              <EmptyState
+                title="Aucun essai 7 jours affiché"
+                description={trialActiveOnly ? 'Décochez « Essais actifs uniquement » pour consulter les essais expirés ou cliquez sur Actualiser essais D1.' : 'Aucun essai enregistré sur le Worker ou en local.'}
+              />
+            )}
+          </SectionCard>
+
+          {cfUsage && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <SectionCard title="Usage journalier (brut D1)">
+                <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
+                  {JSON.stringify(cfUsage.usage, null, 2)}
+                </pre>
+              </SectionCard>
+              <SectionCard title="Quotas configurés (brut D1)">
+                <pre className="max-h-64 overflow-auto rounded-lg bg-slate-50 p-3 font-mono text-xs dark:bg-slate-800/60">
+                  {JSON.stringify(cfUsage.quotas, null, 2)}
+                </pre>
+              </SectionCard>
+            </div>
+          )}
+        </div>
       )}
 
       {/* TAB 5: Renewals & Inactive Clients */}
@@ -1714,12 +2238,17 @@ export function LicensesView({
               mode: created.licenseMode,
               plan: created.plan,
             });
-            // Optionally mirror tracking dossier in local state with saved key for quick copy
-            if (localLink.productId) {
-              const matchedProd = state.products.find((p) => p.id === localLink.productId);
+            // Mirror OWNER MASTER or linked local product key for quick reference/copy
+            if (localLink.productId || payload.plan === 'owner') {
+              const matchedProd = localLink.productId
+                ? state.products.find((p) => p.id === localLink.productId)
+                : state.products.find((p) => p.identifiant.toUpperCase() === created.productId.toUpperCase());
+              const matchedCfApp = cfApps.find((a) => a.productId.toUpperCase() === created.productId.toUpperCase());
               const isTestDay = payload.plan === 'test_day';
               await onCreateLocalLicense({
-                productId: localLink.productId,
+                productId: matchedProd?.id,
+                productCodeOverride: created.productId,
+                productNameOverride: matchedCfApp?.name || matchedProd?.name || created.productId,
                 clientId: localLink.clientId || undefined,
                 invoiceId: localLink.invoiceId,
                 paymentReference: payload.paymentReference,
@@ -1727,7 +2256,7 @@ export function LicensesView({
                 type: payload.plan === 'owner' ? 'owner' : (payload.plan as LicensePlan),
                 licenseMode: payload.licenseMode,
                 maxDevices: String(payload.maxDevices),
-                cloudEnabled: matchedProd ? Boolean(matchedProd.cloudEnabled) : payload.licenseMode === 'collaborative',
+                cloudEnabled: matchedProd ? Boolean(matchedProd.cloudEnabled) : true,
                 cloudQuotaBytes: String(isTestDay ? DEFAULT_TRIAL_CLOUD_BYTES : DEFAULT_LICENSE_CLOUD_BYTES),
                 cloudRequestsDay: String(isTestDay ? DEFAULT_TRIAL_REQUESTS_DAY : DEFAULT_LICENSE_REQUESTS_DAY),
                 workerSynced: true,
@@ -1908,7 +2437,7 @@ export function LicensesView({
           }}
           onDelete={(lic) => {
             setCfDetail(null);
-            setDeleteModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}` });
+            setDeleteModal({ kind: 'cf', id: lic.id, label: `${lic.productId} · ${lic.customerName}`, status: lic.status, lic });
           }}
           onImportOne={
             onSyncCfLicensesToLocal
@@ -1990,11 +2519,21 @@ export function LicensesView({
 
       <ConfirmModal
         open={Boolean(deleteModal)}
-        title="Supprimer définitivement la licence ?"
+        title={
+          deleteModal?.kind === 'bulk_local_revoked'
+            ? `Purger ${deleteModal.count} licence(s) locale(s) révoquée(s) ?`
+            : deleteModal?.kind === 'bulk_cf_revoked'
+              ? `Supprimer définitivement ${deleteModal.count} licence(s) révoquée(s) sur D1 ?`
+              : 'Supprimer définitivement la licence ?'
+        }
         message={
-          deleteModal?.kind === 'cf'
-            ? `La licence « ${deleteModal.label} » sera supprimée définitivement de Cloudflare D1 (ainsi que son miroir local éventuel). Cette action est irréversible.`
-            : `Le dossier licence « ${deleteModal?.label || ''} » sera supprimé définitivement de votre base locale. Cette action est irréversible.`
+          deleteModal?.kind === 'bulk_local_revoked'
+            ? `Toutes les licences locales révoquées (${deleteModal.count}) seront supprimées définitivement avec une mention explicite pour chacune dans le Journal d’audit / Historique.`
+            : deleteModal?.kind === 'bulk_cf_revoked'
+              ? `Les ${deleteModal.count} licences révoquées sur Cloudflare D1 (et leurs miroirs locaux éventuels) seront supprimées définitivement avec mention dans l’historique.`
+              : deleteModal?.kind === 'cf'
+                ? `La licence « ${deleteModal.label} » (${deleteModal.status || 'D1'}) sera supprimée définitivement de Cloudflare D1 avec mention dans le Journal d’audit / Historique. Action irréversible.`
+                : `Le dossier licence « ${deleteModal?.label || ''} » sera supprimé définitivement avec mention dans le Journal d’audit / Historique. Action irréversible.`
         }
         confirmLabel="Supprimer définitivement"
         danger
@@ -2011,13 +2550,49 @@ export function LicensesView({
                 const mirrored = state.licenses.find((l) => l.cfLicenseId === target.id);
                 if (mirrored && onDeleteLocalLicense) {
                   await onDeleteLocalLicense(mirrored.id);
+                } else if (onAuditLicenseEvent) {
+                  await onAuditLicenseEvent(
+                    'suppression définitive D1',
+                    `${target.label} · statut : ${target.status || 'D1'} · ID ${target.id}${target.lic?.codePrefix ? ` · préfixe ${target.lic.codePrefix}` : ''}`
+                  );
                 }
-                notify('Licence supprimée définitivement de Cloudflare D1.', 'ok');
+                notify('Licence supprimée définitivement de Cloudflare D1 (mention ajoutée dans l’historique).', 'ok');
                 await loadCfLicenses(undefined, cfSession, true);
               } catch (err) {
                 notify(err instanceof Error ? err.message : 'Erreur suppression sur Cloudflare D1.', 'err');
               }
-            } else if (onDeleteLocalLicense) {
+            } else if (target.kind === 'bulk_local_revoked' && onDeleteLocalLicense) {
+              const revokedList = state.licenses.filter((l) => l.status === 'révoquée');
+              for (const r of revokedList) {
+                await onDeleteLocalLicense(r.id);
+              }
+              notify(`${revokedList.length} licence(s) révoquée(s) supprimée(s) avec mention dans l’historique.`, 'ok');
+            } else if (target.kind === 'bulk_cf_revoked') {
+              let deletedCount = 0;
+              for (const lic of cfRevokedLicenses) {
+                try {
+                  await deleteCfLicense(cfSession, lic.id);
+                  setIssuedCfCodes(removeIssuedCfCode(lic.id));
+                  const mirrored = state.licenses.find((l) => l.cfLicenseId === lic.id);
+                  if (mirrored && onDeleteLocalLicense) {
+                    await onDeleteLocalLicense(mirrored.id);
+                  } else if (onAuditLicenseEvent) {
+                    await onAuditLicenseEvent(
+                      'suppression définitive D1',
+                      `${lic.productId} · ${lic.customerName} · statut : ${lic.status} · ID ${lic.id}${lic.codePrefix ? ` · préfixe ${lic.codePrefix}` : ''}`
+                    );
+                  }
+                  deletedCount += 1;
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : `Échec suppression ${lic.id} sur D1.`, 'err');
+                  break;
+                }
+              }
+              if (deletedCount > 0) {
+                notify(`${deletedCount} licence(s) D1 révoquée(s) supprimée(s) avec mention dans l’historique.`, 'ok');
+                await loadCfLicenses(undefined, cfSession, true);
+              }
+            } else if (target.kind === 'local' && onDeleteLocalLicense) {
               await onDeleteLocalLicense(target.id);
             }
           })();
@@ -2039,12 +2614,13 @@ function NewLocalLicenseModal({
   initialClientId?: string;
   onClose: () => void;
   onSubmit: (d: {
-    productId: string;
+    productId?: string;
+    productCodeOverride?: string;
     clientId?: string;
     paymentReference?: string;
     type: LicensePlan;
     licenseMode: LicenseMode;
-    maxDevices: string;
+    maxDevices?: string;
     cloudEnabled: boolean;
     cloudQuotaBytes: string;
     cloudRequestsDay: string;
@@ -2073,9 +2649,10 @@ function NewLocalLicenseModal({
 
   const selectedProd = state.products.find((p) => p.id === f.productId);
   const manualPlans = LICENSE_PLANS.filter((p) => p.value !== 'essai 7 jours');
-  const isInternalPlan = f.type === 'owner' || f.type === 'test_day';
+  const isOwnerPlan = f.type === 'owner';
+  const isInternalPlan = isOwnerPlan || f.type === 'test_day';
   const noPaymentRequired = isInternalPlan || f.freeDirect;
-  const maxAllowedDevices = f.type === 'owner' ? 10 : selectedProd?.maxDevices || 10;
+  const maxAllowedDevices = isOwnerPlan ? 10 : selectedProd?.maxDevices || 10;
 
   return (
     <Modal open title="Nouveau dossier licence (sans devis requis)" subtitle="Créez librement une licence owner, test interne, famille/gratuite ou commerciale sans passer par un devis ni exiger de paiement." onClose={onClose} size="md">
@@ -2086,11 +2663,12 @@ function NewLocalLicenseModal({
           setBusy(true);
           try {
             await onSubmit({
-              productId: f.productId,
+              productId: f.productId || undefined,
+              productCodeOverride: isOwnerPlan && !f.productId ? CANONICAL_PRODUCT_ID : undefined,
               clientId: f.clientId || undefined,
               type: f.type,
-              licenseMode: f.type === 'owner' ? 'owner_master' : f.licenseMode,
-              maxDevices: f.maxDevices,
+              licenseMode: isOwnerPlan ? 'owner_master' : f.licenseMode,
+              maxDevices: f.maxDevices || (isOwnerPlan ? '10' : '1'),
               paymentReference: f.paymentReference,
               freeDirect: noPaymentRequired,
               cloudEnabled: f.cloudEnabled,
@@ -2101,10 +2679,15 @@ function NewLocalLicenseModal({
           } finally { setBusy(false); }
         }}
       >
+        {isOwnerPlan && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+            <strong>Mode OWNER MASTER :</strong> aucune exigence obligatoire (sans client, sans produit local requis, sans paiement). Par défaut : <span className="font-mono">{CANONICAL_PRODUCT_ID}</span>.
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Application *">
+          <Field label={isOwnerPlan ? 'Application (optionnelle — défaut APPFORGE-STUDIO)' : 'Application *'}>
             <Select
-              required
+              required={!isOwnerPlan}
               value={f.productId}
               onChange={(e) => {
                 const prod = state.products.find((p) => p.id === e.target.value);
@@ -2112,11 +2695,11 @@ function NewLocalLicenseModal({
                   ...f,
                   productId: e.target.value,
                   cloudEnabled: prod ? Boolean(prod.cloudEnabled) : f.cloudEnabled,
-                  maxDevices: String(f.type === 'owner' ? Number(f.maxDevices) || 1 : Math.min(Number(f.maxDevices) || 1, prod?.maxDevices || 10)),
+                  maxDevices: String(isOwnerPlan ? Number(f.maxDevices) || 10 : Math.min(Number(f.maxDevices) || 1, prod?.maxDevices || 10)),
                 });
               }}
             >
-              <option value="">— Choisir —</option>
+              <option value="">{isOwnerPlan ? `— Défaut OWNER MASTER (${CANONICAL_PRODUCT_ID}) —` : '— Choisir —'}</option>
               {state.products.map((p) => (
                 <option key={p.id} value={p.id}>{p.identifiant} — {p.name}{p.status !== 'actif' ? ' (inactif)' : ''}</option>
               ))}
@@ -2128,8 +2711,16 @@ function NewLocalLicenseModal({
               {state.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
-          <Field label="Formule">
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+              <span>Formule</span>
+              <FormulaTooltip
+                title="Règles des formules"
+                formula="Test interne = 24 h · Mensuelle = 30 j · Annuelle = 365 j · À vie = permanent · OWNER MASTER = admin libre sans paiement"
+              />
+            </div>
             <Select
+              aria-label="Formule"
               value={f.type}
               onChange={(e) => {
                 const nextType = e.target.value as LicensePlan;
@@ -2137,16 +2728,17 @@ function NewLocalLicenseModal({
                   ...f,
                   type: nextType,
                   freeDirect: nextType === 'owner' || nextType === 'test_day' ? true : f.freeDirect,
+                  maxDevices: nextType === 'owner' ? '10' : f.maxDevices,
                 });
               }}
             >
               {manualPlans.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </Select>
-          </Field>
+          </div>
           <Field label="Mode d’accès V3">
             <Select
-              value={f.type === 'owner' ? 'owner_master' : f.licenseMode}
-              disabled={f.type === 'owner'}
+              value={isOwnerPlan ? 'owner_master' : f.licenseMode}
+              disabled={isOwnerPlan}
               onChange={(e) => setF({ ...f, licenseMode: e.target.value as LicenseMode })}
             >
               {LICENSE_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
@@ -2156,7 +2748,7 @@ function NewLocalLicenseModal({
             <Input type="number" min={1} max={maxAllowedDevices} value={f.maxDevices} onChange={(e) => setF({ ...f, maxDevices: e.target.value })} />
           </Field>
           <Field label={noPaymentRequired ? 'Réf. paiement / motif (optionnelle)' : 'Réf. paiement confirmé *'}>
-            <Input required={!noPaymentRequired} placeholder={f.type === 'owner' ? 'OWNER-LIBRE' : f.type === 'test_day' ? 'TEST-INTERNE' : 'Ex : MVOLA-..., Famille'} value={f.paymentReference} onChange={(e) => setF({ ...f, paymentReference: e.target.value })} />
+            <Input required={!noPaymentRequired} placeholder={isOwnerPlan ? 'OWNER-LIBRE' : f.type === 'test_day' ? 'TEST-INTERNE' : 'Ex : MVOLA-..., Famille'} value={f.paymentReference} onChange={(e) => setF({ ...f, paymentReference: e.target.value })} />
           </Field>
           <Field label="Quota Cloud (Mio)"><Input type="number" min={1} max={1024} value={f.cloudQuotaMb} onChange={(e) => setF({ ...f, cloudQuotaMb: e.target.value })} /></Field>
           <Field label="Requêtes Cloud / jour"><Input type="number" min={1} max={100000} value={f.cloudRequestsDay} onChange={(e) => setF({ ...f, cloudRequestsDay: e.target.value })} /></Field>
@@ -2223,25 +2815,31 @@ function NewCfLicenseModal({
   const [invoiceId, setInvoiceId] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const isInternalPlan = plan === 'owner' || plan === 'test_day';
+  const isOwnerPlan = plan === 'owner';
+  const isInternalPlan = isOwnerPlan || plan === 'test_day';
   const noPaymentRequired = isInternalPlan || freeDirect;
-  const effectiveMode: LicenseMode = plan === 'owner' ? 'owner_master' : licenseMode;
-  const matchedProd = state.products.find((p) => p.identifiant.toUpperCase() === productId.toUpperCase());
-  const matchedCfApp = cfApps.find((a) => a.productId.toUpperCase() === productId.toUpperCase());
-  const productCap = plan === 'owner' ? 10 : Math.min(10, Math.max(1, matchedProd?.maxDevices ?? matchedCfApp?.maxDevices ?? 10));
+  const effectiveMode: LicenseMode = isOwnerPlan ? 'owner_master' : licenseMode;
+  const resolvedProductId = productId.trim().toUpperCase() || (isOwnerPlan ? CANONICAL_PRODUCT_ID : '');
+  const matchedProd = state.products.find((p) => p.identifiant.toUpperCase() === resolvedProductId);
+  const matchedCfApp = cfApps.find((a) => a.productId.toUpperCase() === resolvedProductId);
+  const productCap = isOwnerPlan ? 10 : Math.min(10, Math.max(1, matchedProd?.maxDevices ?? matchedCfApp?.maxDevices ?? 10));
 
   return (
-    <Modal open title="Émettre une vraie licence sur Cloudflare D1" subtitle="Owner, test interne et attributions directes/gratuites (famille, démo) ne nécessitent ni devis ni preuve de paiement." onClose={onClose} size="md">
+    <Modal open title="Émettre une vraie licence sur Cloudflare D1" subtitle="OWNER MASTER, test interne et attributions directes/gratuites (famille, démo) ne nécessitent ni devis ni preuve de paiement." onClose={onClose} size="md">
       <form
         className="space-y-3"
         onSubmit={async (e) => {
           e.preventDefault();
-          const reqDevices = Math.round(Number(maxDevices) || 1);
+          if (!resolvedProductId) {
+            onNotify('Saisissez un Product ID Cloudflare.', 'err');
+            return;
+          }
+          const reqDevices = Math.min(10, Math.max(1, Math.round(Number(maxDevices) || (isOwnerPlan ? 10 : 1))));
           if (reqDevices < 1 || reqDevices > productCap) {
             onNotify(`Plafond V3 dépassé : appareils autorisés entre 1 et ${productCap}.`, 'err');
             return;
           }
-          if (matchedProd) {
+          if (!isOwnerPlan && matchedProd) {
             const err = validateLicenseEmission({
               product: matchedProd,
               plan,
@@ -2274,7 +2872,7 @@ function NewCfLicenseModal({
           }
 
           const fallbackRef =
-            plan === 'owner'
+            isOwnerPlan
               ? 'OWNER-LIBRE'
               : plan === 'test_day'
                 ? 'TEST-INTERNE'
@@ -2286,9 +2884,9 @@ function NewCfLicenseModal({
           try {
             await onSubmit(
               {
-                productId: productId.toUpperCase(),
-                customerName: customerName.trim() || (plan === 'owner' ? 'Propriétaire' : 'Bénéficiaire direct'),
-                customerEmail,
+                productId: resolvedProductId,
+                customerName: customerName.trim() || (isOwnerPlan ? 'Propriétaire OWNER MASTER' : 'Bénéficiaire direct'),
+                customerEmail: customerEmail.trim() || undefined,
                 plan,
                 licenseMode: effectiveMode,
                 maxDevices: reqDevices,
@@ -2302,9 +2900,20 @@ function NewCfLicenseModal({
           } finally { setBusy(false); }
         }}
       >
+        {isOwnerPlan && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+            <strong>Mode OWNER MASTER :</strong> aucun champ obligatoire. Laissez vide pour émettre directement sur <span className="font-mono">{CANONICAL_PRODUCT_ID}</span> au nom du propriétaire sans référence de paiement.
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Product ID Cloudflare *">
-            <Input required value={productId} onChange={(e) => setProductId(e.target.value.toUpperCase())} placeholder="Ex : CPV_PRO" list="cf-apps-list" />
+          <Field label={isOwnerPlan ? 'Product ID Cloudflare (optionnel)' : 'Product ID Cloudflare *'}>
+            <Input
+              required={!isOwnerPlan}
+              value={productId}
+              onChange={(e) => setProductId(e.target.value.toUpperCase())}
+              placeholder={isOwnerPlan ? `${CANONICAL_PRODUCT_ID} (défaut)` : 'Ex : CPV_PRO'}
+              list="cf-apps-list"
+            />
             <datalist id="cf-apps-list">
               {cfApps.map((a) => <option key={a.productId} value={a.productId}>{a.name}</option>)}
             </datalist>
@@ -2322,8 +2931,15 @@ function NewCfLicenseModal({
               {state.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
-          <Field label="Nom du titulaire *"><Input required value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Ex : Nom client ou famille" /></Field>
-          <Field label="E-mail"><Input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} /></Field>
+          <Field label={isOwnerPlan ? 'Nom du titulaire (optionnel)' : 'Nom du titulaire *'}>
+            <Input
+              required={!isOwnerPlan}
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              placeholder={isOwnerPlan ? 'Propriétaire OWNER MASTER (défaut)' : 'Ex : Nom client ou famille'}
+            />
+          </Field>
+          <Field label="E-mail (optionnel)"><Input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} /></Field>
           <Field label="Formule commerciale">
             <Select
               value={plan}
@@ -2331,13 +2947,14 @@ function NewCfLicenseModal({
                 const next = e.target.value as typeof plan;
                 setPlan(next);
                 if (next === 'owner' || next === 'test_day') setFreeDirect(true);
+                if (next === 'owner') setMaxDevices('10');
               }}
             >
               <option value="monthly">Mensuelle (30 j)</option>
               <option value="annual">Annuelle (365 j)</option>
               <option value="lifetime">À vie</option>
               <option value="test_day">Test interne (1 j — gratuit)</option>
-              <option value="owner">OWNER MASTER (libre, sans paiement)</option>
+              <option value="owner">OWNER MASTER (libre, aucune exigence)</option>
             </Select>
           </Field>
           <Field label="Mode d’accès V3">
@@ -3083,14 +3700,14 @@ function CfLicenseDetailModal({
         <form onSubmit={(e) => void handleSave(e)} className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
           <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">Informations modifiables (PATCH D1)</div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label="Nom du titulaire *">
-              <Input required disabled={!canWrite} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+            <Field label={plan === 'owner' ? 'Nom du titulaire (optionnel)' : 'Nom du titulaire *'}>
+              <Input required={plan !== 'owner'} disabled={!canWrite} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
             </Field>
-            <Field label="E-mail">
+            <Field label="E-mail (optionnel)">
               <Input type="email" disabled={!canWrite} value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} />
             </Field>
-            <Field label="Téléphone">
-              <Input disabled={!canWrite} value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="+261..." />
+            <Field label="Téléphone (optionnel)">
+              <Input disabled={!canWrite} value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="Optionnel" />
             </Field>
             <Field label="Référence paiement">
               <Input disabled={!canWrite} value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} />

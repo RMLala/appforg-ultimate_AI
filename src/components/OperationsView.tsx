@@ -138,9 +138,9 @@ export function OperationsView({
   };
 
   const tabMeta: Record<OperationKind, { label: string; empty: string; newLabel: string }> = {
-    production: { label: 'Production & versions', empty: 'Aucune release ou tâche de production.', newLabel: 'Nouvelle version' },
+    production: { label: 'Production, versions', empty: 'Aucune release ou tâche de production.', newLabel: 'Nouvelle version' },
     livraison: { label: 'Livraisons', empty: 'Aucune livraison suivie.', newLabel: 'Nouvelle livraison' },
-    support: { label: 'Support & incidents', empty: 'Aucun ticket de support ouvert.', newLabel: 'Nouveau ticket' },
+    support: { label: 'Support, incidents', empty: 'Aucun ticket de support ouvert.', newLabel: 'Nouveau ticket' },
   };
 
   return (

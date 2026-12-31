@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowRight, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, Boxes, Cloud, KeyRound, Plus, SlidersHorizontal } from 'lucide-react';
 import {
   can,
   checkProjectStageGuard,
   dateFr,
+  DEFAULT_PRODUCT_CATEGORIES,
   formatMoney,
   isoDay,
+  normalizeProductCode,
   orderSummary,
   PROJECT_STAGES,
 } from '../domain/domain';
+import { addCustomProductCategory, getCustomProductCategories } from '../lib/store';
 import type { MemberRecord, ProjectRecord, WorkspaceState } from '../types';
 import {
   Button,
@@ -23,15 +26,36 @@ import {
   Textarea,
 } from './ui';
 
+export interface RegisterProjectProductInput {
+  identifiant: string;
+  name: string;
+  category: string;
+  price: string;
+  licenseType: string;
+  currentVersion: string;
+  cloudEnabled: boolean;
+  workspaceEnabled: boolean;
+  collaborationEnabled: boolean;
+  maxUsers: string;
+  maxDevices: string;
+  description: string;
+  status: 'actif' | 'inactif';
+  syncToD1: boolean;
+}
+
 export function ProjectsView({
   state,
   member,
+  workerConnected = false,
   onCreateProject,
   onUpdateProject,
   onAdvanceProject,
+  onRegisterProjectProduct,
+  onEmitLicenseForProduct,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
+  workerConnected?: boolean;
   onCreateProject: (d: {
     name: string;
     personal: boolean;
@@ -46,6 +70,11 @@ export function ProjectsView({
     patch: { name?: string; clientId?: string; orderId?: string; deadline?: string; assignee?: string; notes?: string }
   ) => Promise<boolean>;
   onAdvanceProject: (id: string, comment: string) => Promise<boolean>;
+  onRegisterProjectProduct?: (
+    projectId: string,
+    data: RegisterProjectProductInput
+  ) => Promise<{ productId: string; productCode: string } | null>;
+  onEmitLicenseForProduct?: (productId: string) => void;
 }) {
   const cur = state.config.currency || 'Ar';
   const canWrite = can(member.role, 'projets', 'w');
@@ -238,6 +267,9 @@ export function ProjectsView({
                 <div className="mt-2 space-y-1 text-xs text-slate-500 dark:text-slate-400">
                   {!pr.personal && <div>Client : <span className="text-slate-700 dark:text-slate-200">{clientName(pr.clientId)}</span></div>}
                   {!pr.personal && <div>Commande : <span className="font-mono">{pr.orderId ? orderNumber(pr.orderId) : 'Non liée'}</span></div>}
+                  {pr.productCode && (
+                    <div>Application AppForge : <span className="font-mono font-medium text-blue-700 dark:text-blue-400">{pr.productCode}</span></div>
+                  )}
                   {pr.assignee && <div>Responsable : {pr.assignee}</div>}
                   {pr.deadline && (
                     <div className={isLate ? 'font-medium text-rose-600 dark:text-rose-400' : ''}>
@@ -352,10 +384,14 @@ export function ProjectsView({
         <ProjectDetailModal
           project={liveSelected}
           state={state}
+          member={member}
           canWrite={canWrite}
+          workerConnected={workerConnected}
           onClose={() => setSelected(null)}
           onUpdate={onUpdateProject}
           onAdvance={onAdvanceProject}
+          onRegisterProjectProduct={onRegisterProjectProduct}
+          onEmitLicenseForProduct={onEmitLicenseForProduct}
         />
       )}
     </div>
@@ -365,20 +401,31 @@ export function ProjectsView({
 function ProjectDetailModal({
   project,
   state,
+  member,
   canWrite,
+  workerConnected,
   onClose,
   onUpdate,
   onAdvance,
+  onRegisterProjectProduct,
+  onEmitLicenseForProduct,
 }: {
   project: ProjectRecord;
   state: WorkspaceState;
+  member: MemberRecord;
   canWrite: boolean;
+  workerConnected: boolean;
   onClose: () => void;
   onUpdate: (
     id: string,
     patch: { name?: string; clientId?: string; orderId?: string; deadline?: string; assignee?: string; notes?: string }
   ) => Promise<boolean>;
   onAdvance: (id: string, comment: string) => Promise<boolean>;
+  onRegisterProjectProduct?: (
+    projectId: string,
+    data: RegisterProjectProductInput
+  ) => Promise<{ productId: string; productCode: string } | null>;
+  onEmitLicenseForProduct?: (productId: string) => void;
 }) {
   const cur = state.config.currency || 'Ar';
   const [name, setName] = useState(project.name);
@@ -389,6 +436,14 @@ function ProjectDetailModal({
   const [notes, setNotes] = useState(project.notes || '');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
+  const [appModalOpen, setAppModalOpen] = useState(false);
+
+  const canCatalog = can(member.role, 'catalogue', 'w');
+  const linkedProduct = project.productId
+    ? state.products.find((p) => p.id === project.productId)
+    : project.productCode
+      ? state.products.find((p) => p.identifiant.toUpperCase() === project.productCode!.toUpperCase())
+      : undefined;
 
   const idx = PROJECT_STAGES.indexOf(project.stage);
   const pct = Math.round(((idx + 1) / PROJECT_STAGES.length) * 100);
@@ -546,6 +601,45 @@ function ProjectDetailModal({
           )}
         </form>
 
+        {/* Application & Administration AppForge (parcours direct sans vente) */}
+        <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/20">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-blue-900 dark:text-blue-200">
+                <Boxes className="h-4 w-4" /> Application & Administration AppForge (parcours direct)
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                Créez et enregistrez ce projet directement comme application dans le Catalogue AppForge (et Cloudflare D1), sans passer par un devis ni une commande.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {linkedProduct && onEmitLicenseForProduct && (
+                <Button size="sm" variant="primary" onClick={() => onEmitLicenseForProduct(linkedProduct.id)}>
+                  <KeyRound className="h-3.5 w-3.5" /> Émettre une licence
+                </Button>
+              )}
+              {canCatalog && onRegisterProjectProduct && (
+                <Button size="sm" variant={linkedProduct ? 'secondary' : 'primary'} onClick={() => setAppModalOpen(true)}>
+                  <Cloud className="h-3.5 w-3.5" />
+                  {linkedProduct ? 'Mettre à jour / Publier D1' : 'Créer & enregistrer dans AppForge'}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {linkedProduct && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-3 rounded-lg border border-blue-200/70 bg-white px-3 py-2 text-xs dark:border-blue-900/50 dark:bg-slate-900">
+              <span className="font-semibold text-slate-900 dark:text-slate-100">{linkedProduct.name}</span>
+              <span className="font-mono text-blue-700 dark:text-blue-400">{linkedProduct.identifiant}</span>
+              {linkedProduct.currentVersion && <span className="font-mono text-slate-500">v{linkedProduct.currentVersion}</span>}
+              <span className="text-slate-500">
+                {linkedProduct.cloudEnabled ? 'Cloud oui' : 'Cloud non'} · {linkedProduct.collaborationEnabled ? `Collab (${linkedProduct.maxUsers} util.)` : 'Mono-util.'} · max {linkedProduct.maxDevices} app.
+              </span>
+              <StatusLabel label={linkedProduct.status} />
+            </div>
+          )}
+        </div>
+
         {/* Historique */}
         <div>
           <h3 className="mb-2 text-xs font-semibold text-slate-600 dark:text-slate-400">Historique des étapes</h3>
@@ -564,6 +658,238 @@ function ProjectDetailModal({
           </div>
         </div>
       </div>
+
+      {appModalOpen && onRegisterProjectProduct && (
+        <RegisterProjectAppModal
+          project={project}
+          existingProduct={linkedProduct || null}
+          state={state}
+          workerConnected={workerConnected}
+          onClose={() => setAppModalOpen(false)}
+          onSubmit={async (payload) => {
+            const res = await onRegisterProjectProduct(project.id, payload);
+            if (res) setAppModalOpen(false);
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+
+function RegisterProjectAppModal({
+  project,
+  existingProduct,
+  state,
+  workerConnected,
+  onClose,
+  onSubmit,
+}: {
+  project: ProjectRecord;
+  existingProduct: WorkspaceState['products'][number] | null;
+  state: WorkspaceState;
+  workerConnected: boolean;
+  onClose: () => void;
+  onSubmit: (data: RegisterProjectProductInput) => Promise<void>;
+}) {
+  const [customCategories, setCustomCategories] = useState<string[]>(() => getCustomProductCategories());
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of [...DEFAULT_PRODUCT_CATEGORIES, ...customCategories, ...state.products.map((p) => p.category || '')]) {
+      const clean = c.trim();
+      if (clean && !map.has(clean.toLowerCase())) map.set(clean.toLowerCase(), clean);
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'fr'));
+  }, [customCategories, state.products]);
+
+  const [f, setF] = useState<RegisterProjectProductInput>({
+    identifiant: existingProduct?.identifiant || project.productCode || normalizeProductCode(project.name),
+    name: existingProduct?.name || project.name,
+    category: existingProduct?.category || (project.personal ? 'Produit Studio' : 'Sur mesure'),
+    price: String(existingProduct?.price ?? 0),
+    licenseType: existingProduct?.licenseType || 'annual',
+    currentVersion: existingProduct?.currentVersion || '1.0.0',
+    cloudEnabled: existingProduct ? Boolean(existingProduct.cloudEnabled) : true,
+    workspaceEnabled: existingProduct ? Boolean(existingProduct.workspaceEnabled) : false,
+    collaborationEnabled: existingProduct ? Boolean(existingProduct.collaborationEnabled) : false,
+    maxUsers: String(existingProduct?.maxUsers ?? 1),
+    maxDevices: String(existingProduct?.maxDevices ?? 3),
+    description: existingProduct?.description || project.notes || '',
+    status: existingProduct?.status || 'actif',
+    syncToD1: workerConnected,
+  });
+  const [busy, setBusy] = useState(false);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatInput, setNewCatInput] = useState('');
+
+  return (
+    <Modal
+      open
+      title={existingProduct ? `Mettre à jour ${existingProduct.identifiant}` : 'Enregistrer l’application dans AppForge'}
+      subtitle="Ajoute l’application au Catalogue AppForge et, si connecté, l’enregistre sur Cloudflare D1 (/admin/apps)."
+      onClose={onClose}
+      size="lg"
+    >
+      <form
+        className="space-y-4"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setBusy(true);
+          try {
+            await onSubmit(f);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field label="Nom de l’application *">
+            <Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+          </Field>
+          <Field label="Product ID (AppForge / D1) *" hint="Majuscules, chiffres, _ ou - (ex : MON-APP)">
+            <Input
+              required
+              value={f.identifiant}
+              onChange={(e) => setF({ ...f, identifiant: e.target.value.toUpperCase() })}
+            />
+          </Field>
+          <Field label="Catégorie">
+            {!addingCat ? (
+              <div className="flex gap-1.5">
+                <Select
+                  value={f.category}
+                  onChange={(e) => {
+                    if (e.target.value === '__new__') setAddingCat(true);
+                    else setF({ ...f, category: e.target.value });
+                  }}
+                >
+                  <option value="">— Choisir —</option>
+                  {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                  <option value="__new__">+ Ajouter une catégorie…</option>
+                </Select>
+                <Button type="button" size="sm" variant="secondary" onClick={() => setAddingCat(true)}>
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            ) : (
+              <div className="flex gap-1.5">
+                <Input
+                  autoFocus
+                  placeholder="Nouvelle catégorie…"
+                  value={newCatInput}
+                  onChange={(e) => setNewCatInput(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    const clean = newCatInput.trim();
+                    if (!clean) return;
+                    setCustomCategories(addCustomProductCategory(clean));
+                    setF({ ...f, category: clean });
+                    setNewCatInput('');
+                    setAddingCat(false);
+                  }}
+                >
+                  OK
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={() => setAddingCat(false)}>Annuler</Button>
+              </div>
+            )}
+          </Field>
+          <Field label="Version courante">
+            <Input value={f.currentVersion} onChange={(e) => setF({ ...f, currentVersion: e.target.value })} placeholder="1.0.0" />
+          </Field>
+          <Field label="Tarif catalogue (Ar)">
+            <Input type="number" min={0} step="any" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} />
+          </Field>
+          <Field label="Formule par défaut">
+            <Select value={f.licenseType} onChange={(e) => setF({ ...f, licenseType: e.target.value })}>
+              <option value="essai 7 jours">Essai 7 jours</option>
+              <option value="monthly">Mensuelle (30 j)</option>
+              <option value="annual">Annuelle (365 j)</option>
+              <option value="lifetime">À vie</option>
+            </Select>
+          </Field>
+        </div>
+
+        <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+          <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">Politique Cloud & Collaboration V3</div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={f.cloudEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setF({ ...f, cloudEnabled: checked, ...(checked ? {} : { collaborationEnabled: false }) });
+                }}
+              />
+              Cloud autorisé
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={f.workspaceEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setF({ ...f, workspaceEnabled: checked, ...(checked ? {} : { collaborationEnabled: false }) });
+                }}
+              />
+              Workspace partagé
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={f.collaborationEnabled}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setF({
+                    ...f,
+                    collaborationEnabled: checked,
+                    ...(checked
+                      ? { cloudEnabled: true, workspaceEnabled: true, maxUsers: String(Math.max(2, Number(f.maxUsers) || 2)) }
+                      : {}),
+                  });
+                }}
+              />
+              Collaboration multi-util.
+            </label>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <Field label="Utilisateurs max (1–100)">
+              <Input type="number" min={1} max={100} value={f.maxUsers} onChange={(e) => setF({ ...f, maxUsers: e.target.value })} />
+            </Field>
+            <Field label="Plafond appareils (1–10)">
+              <Input type="number" min={1} max={10} value={f.maxDevices} onChange={(e) => setF({ ...f, maxDevices: e.target.value })} />
+            </Field>
+          </div>
+        </div>
+
+        <Field label="Description">
+          <Textarea rows={2} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+        </Field>
+
+        <label className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
+          <input
+            type="checkbox"
+            checked={f.syncToD1}
+            disabled={!workerConnected}
+            onChange={(e) => setF({ ...f, syncToD1: e.target.checked })}
+          />
+          <span>
+            Enregistrer aussi directement sur AppForge Admin Cloudflare D1 (`/admin/apps` + politique)
+            {!workerConnected && ' — connectez d’abord le Worker dans Licences & Cloud V3.'}
+          </span>
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button variant="secondary" onClick={onClose}>Annuler</Button>
+          <Button type="submit" variant="primary" disabled={busy}>
+            {busy ? 'Enregistrement…' : existingProduct ? 'Mettre à jour l’application' : 'Enregistrer dans AppForge'}
+          </Button>
+        </div>
+      </form>
     </Modal>
   );
 }

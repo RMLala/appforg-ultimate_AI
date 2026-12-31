@@ -9,10 +9,11 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-200"
+      className="pt-safe flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-900 sm:text-xs dark:border-amber-900/60 dark:bg-amber-950/60 dark:text-amber-200"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span>
+      <span className="sm:hidden">Hors ligne — données locales disponibles.</span>
+      <span className="hidden sm:inline">
         Mode hors ligne actif — toutes vos données locales restent consultables et modifiables (Cloudflare D1 et l’Assistant IA requièrent Internet).
       </span>
     </div>

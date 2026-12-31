@@ -26,17 +26,18 @@ interface GuideTopic {
 }
 
 const RESOURCE_LABELS: Record<ResourceKey, string> = {
-  dashboard: 'Vue d’ensemble',
-  crm: 'Clients & Prospects',
-  conception: 'Studio de conception',
-  catalogue: 'Catalogue Produits',
-  ventes: 'Devis & Facturation',
+  dashboard: 'Tableau de bord',
+  crm: 'Clients, Prospects',
+  conception: 'Conceptions CDC',
+  catalogue: 'Applications',
+  ventes: 'Facturation',
   paiements: 'Validation paiements',
-  projets: 'Projets sur mesure',
-  licences: 'Licences & Cloud V3',
-  operations: 'Livraisons & Support',
-  reporting: 'Statistiques & BI',
-  admin: 'Paramètres & Sauvegardes',
+  projets: 'Projets',
+  licences: 'Licences Cloud',
+  operations: 'Livraisons SAV',
+  finance: 'Finance, Tréso',
+  reporting: 'Analyses BI',
+  admin: 'Paramètres',
   journal: 'Journal d’audit',
   guide: 'Guide utilisateur',
 };
@@ -44,8 +45,8 @@ const RESOURCE_LABELS: Record<ResourceKey, string> = {
 const TOPICS: GuideTopic[] = [
   {
     id: 'activation_v31',
-    title: 'Activation obligatoire AppForge V3.1 & mode hors ligne',
-    category: 'Licence & Sécurité',
+    title: 'Activation obligatoire AppForge V3.1 et mode hors ligne',
+    category: 'Licence, Sécurité',
     summary:
       'Dès le lancement, l’application exige une licence active ou un essai officiel de 7 jours validé par le Worker Cloudflare V3.1 (aucun mode hors ligne libre sans activation).',
     steps: [
@@ -55,7 +56,7 @@ const TOPICS: GuideTopic[] = [
       '4. La connexion Google / Firebase n’est plus demandée au démarrage : elle sert uniquement pour l’Assistant IA et la sauvegarde optionnelle de l’historique IA.',
     ],
     targetRoute: 'admin',
-    actionLabel: 'Voir le statut de licence & sauvegardes',
+    actionLabel: 'Voir le statut de licence et sauvegardes',
   },
   {
     id: 'parcours',
@@ -64,8 +65,8 @@ const TOPICS: GuideTopic[] = [
     summary:
       'Suivez un client de la première prise de contact jusqu’à l’activation de sa licence V3 dans Cloudflare D1 sans rupture ni erreur financière.',
     steps: [
-      '1. Enregistrez le prospect dans Clients & Prospects (besoin, source, budget estimé).',
-      '2. Ouvrez le Studio de conception guidée depuis la fiche prospect : paramétrez plateformes, modules, thème, règles V3 et laissez l’IA pré-remplir le cahier des charges.',
+      '1. Enregistrez le prospect dans Clients (besoin, source, budget estimé).',
+      '2. Ouvrez Studio Projets → Conceptions CDC depuis la fiche prospect : paramétrez plateformes, modules, thème, règles V3 et laissez l’IA pré-remplir le cahier des charges.',
       '3. Générez le Devis directement depuis l’étape 6 : le cahier des charges est automatiquement rattaché en annexe et les lignes chiffrées sont pré-remplies.',
       '4. Envoyez ou partagez le devis (PDF multi-pages avec annexe, WhatsApp, Messenger ou texte), puis acceptez-le et convertissez-le en Bon de commande.',
       '5. Émettez la facture d’acompte, déclarez le paiement et faites-le confirmer par la Direction : le Projet Circuit B débloque alors les étapes de conception, dev et livraison.',
@@ -75,64 +76,94 @@ const TOPICS: GuideTopic[] = [
     actionLabel: 'Voir le parcours sur le tableau de bord',
   },
   {
-    id: 'd1_external',
-    title: 'Licences libres (Owner / Test / Famille), copie & suppression D1',
-    category: 'Licences & Cloud D1',
+    id: 'parcours_direct',
+    title: 'Parcours direct Studio R&D (sans devis ni commande)',
+    category: 'Workflow direct AppForge',
     summary:
-      'Créez des licences directement sans devis ni paiement (owner, test interne, famille), copiez le code en 1 clic, supprimez les licences obsolètes et consultez toutes vos applications Cloudflare D1.',
+      'Créez une application directement depuis un projet interne (ou client), enregistrez-la dans Applications et Cloudflare D1 Admin, puis émettez des licences sans passer par le circuit commercial.',
     steps: [
-      'Émission directe : le propriétaire (owner / owner_master), les tests internes (test_day) et les attributions directes/gratuites (famille, démo) n’exigent ni devis ni preuve de paiement.',
-      'Code licence & suppression : le tableau de bord affiche les codes émis depuis cet appareil avec copie en 1 clic (préfixe/ID pour les anciennes licences D1). Le bouton Corbeille permet la suppression définitive avec confirmation.',
-      'La connexion Worker Cloudflare (et son coffre PIN/biométrie) se trouve désormais dans l’onglet dédié « Connexion Worker / Coffre », laissant un tableau de bord KPI compact en tête.',
-      'Sur Cloudflare D1, utilisez le filtre Formule (en plus de Application, Statut, Mode V3 et Tri) et « Synchroniser Apps D1 → Catalogue » pour lier vos modules.',
+      '1. Dans « Studio Projets », créez un projet (client ou interne R&D) ou générez-le depuis Conceptions CDC en 1 clic.',
+      '2. Ouvrez la fiche projet et cliquez sur « Créer et enregistrer dans AppForge » : renseignez le Product ID, la version et la politique Cloud V3.',
+      '3. Cochez l’enregistrement Cloudflare D1 pour créer automatiquement l’application et sa politique dans AppForge Admin (/admin/apps).',
+      '4. Depuis le projet ou Applications, lancez « Émettre une licence » (OWNER MASTER, essai 7 jours, interne ou commerciale).',
+    ],
+    targetRoute: 'projets',
+    actionLabel: 'Ouvrir Studio Projets',
+  },
+  {
+    id: 'd1_external',
+    title: 'OWNER MASTER libre, Essais 7j actifs et suppression avec audit',
+    category: 'Licences, Cloud D1',
+    summary:
+      'Suivez tous les essais 7 jours actifs par application, créez des licences OWNER MASTER sans aucune exigence obligatoire, et supprimez définitivement devis, commandes, factures ou licences révoquées avec traçabilité.',
+    steps: [
+      'OWNER MASTER et licences libres : aucune exigence obligatoire (application catalogue, client, devis ou preuve de paiement ne sont pas requis).',
+      'Tableau des essais 7j actifs : l’onglet « Essais 7 j » regroupe les essais par application et affiche la date de début, la date d’expiration et le temps restant.',
+      'Suppression définitive et historique : les licences révoquées disposent d’un bouton Supprimer dédié et d’un bouton « Purger révoquées », avec mention automatique (clé, titulaire, statut, motif) dans le Journal d’audit.',
+      'Les devis, commandes et factures peuvent aussi être supprimés directement (les numéros de téléphone clients sont optionnels partout).',
     ],
     targetRoute: 'licences',
-    actionLabel: 'Ouvrir Licences & Cloud V3',
+    actionLabel: 'Ouvrir Licences Cloud',
   },
   {
     id: 'cdc_annexe',
     title: 'Cahier des charges en annexe du Devis',
-    category: 'Conception & Devis',
+    category: 'Conception, Devis',
     summary:
       'Le cahier des charges (CDC) est stocké comme fiche structurée et lié bidirectionnellement au devis : il s’imprime en annexe A4 et s’ajoute au partage WhatsApp/Messenger.',
     steps: [
-      'Depuis le Studio de conception (étape 6), cliquez sur « Créer un devis pré-rempli » : le devis lie automatiquement le dossier CDC.',
+      'Depuis Conceptions CDC (étape 6), cliquez sur « Créer un devis pré-rempli » : le devis lie automatiquement le dossier CDC.',
       'Dans tout devis nouveau ou brouillon, sélectionnez vos applications (actives ou inactives avec prix affiché) ou rattachez un cahier des charges en annexe.',
-      'Dans le Catalogue, choisissez une catégorie dans la liste déroulante ou ajoutez une nouvelle catégorie réutilisable, et créez un devis ou une licence directement depuis la ligne produit.',
-      'Dans la fenêtre Partager (WhatsApp / Messenger / Texte), le résumé du cahier des charges annexé est automatiquement ajouté au message du devis.',
+      'Dans Applications, choisissez une catégorie dans la liste déroulante ou ajoutez une nouvelle catégorie réutilisable, et créez un devis, une licence ou une charge publicitaire directement depuis la ligne.',
+      'Dans la fenêtre Partager (WhatsApp, Messenger, Texte), le résumé du cahier des charges annexé est automatiquement ajouté au message du devis.',
     ],
     targetRoute: 'conception',
-    actionLabel: 'Ouvrir le Studio de conception',
+    actionLabel: 'Ouvrir Conceptions CDC',
   },
   {
     id: 'print_share',
-    title: 'Impression PDF multi-pages & Partage WhatsApp / Messenger',
-    category: 'Documents & Diffusion',
+    title: 'Impression PDF multi-pages et Partage WhatsApp / Messenger',
+    category: 'Documents, Diffusion',
     summary:
       'Tous les documents (Devis + annexe CDC, Commandes, Factures, Reçus, Avoirs, Licences, Cahiers des charges) s’impriment en A4 multi-pages et se partagent en un clic.',
     steps: [
       'Cliquez sur l’icône Imprimer sur n’importe quelle ligne ou dossier, puis « Imprimer / PDF » et choisissez « Enregistrer au format PDF » dans votre navigateur.',
       'En cas de blocage dans un navigateur embarqué ou pour archiver hors-ligne, utilisez le bouton « HTML imprimable » pour télécharger un fichier A4 autonome prêt à imprimer.',
-      'Cliquez sur l’icône Partager pour ouvrir l’assistant de diffusion : choisissez le format Détaillé ou Court (chat), ajustez le texte si besoin, puis cliquez sur WhatsApp, Copier & Messenger, E-mail ou .txt.',
+      'Cliquez sur l’icône Partager pour ouvrir l’assistant de diffusion : choisissez le format Détaillé ou Court (chat), ajustez le texte si besoin, puis cliquez sur WhatsApp, Copier et Messenger, E-mail ou .txt.',
       'Pour Messenger, le texte complet est copié automatiquement dans votre presse-papiers avant l’ouverture de Messenger : faites Ctrl+V (ou Coller) dans la discussion client.',
     ],
     targetRoute: 'ventes',
-    actionLabel: 'Aller dans Devis & Facturation',
+    actionLabel: 'Aller dans Facturation',
   },
   {
     id: 'ai_backup',
-    title: 'Assistant IA (clé serveur), Verrou PIN/Biométrie & Backup',
-    category: 'IA & Sécurité',
+    title: 'Assistant IA (clé serveur), Verrou PIN/Biométrie et Backup',
+    category: 'IA, Sécurité',
     summary:
       'Configurez votre clé API Gemini côté serveur, protégez l’ouverture de l’application par code PIN 4 chiffres + biométrie, et sauvegardez dans Download/backup.',
     steps: [
       'Clé API Gemini : pour votre sécurité, la clé n’est jamais saisie dans l’interface web. Obtenez votre clé sur https://aistudio.google.com/apikey et ajoutez-la sous GEMINI_API_KEY dans Settings → Secrets (proxy /api/ai/*).',
-      'Verrou d’ouverture PIN & Biométrie : dans Paramètres → Sécurité & PIN, activez le code PIN à 4 chiffres (chiffré PBKDF2 SHA-256), le reverrouillage au retour et la biométrie si votre appareil la prend en charge.',
+      'Verrou d’ouverture PIN et Biométrie : dans Paramètres → Sécurité PIN, activez le code PIN à 4 chiffres (chiffré PBKDF2 SHA-256), le reverrouillage au retour et la biométrie si votre appareil la prend en charge.',
       'Dans Paramètres → Sauvegardes, utilisez le comparateur Local vs Cloud anti-suppression pour détecter tout écart et lancer une fusion additive sans jamais effacer de dossiers locaux.',
       'Le bouton « Sauvegarder » enregistre un instantané dans le navigateur et écrit automatiquement dans Download/backup sur Android (Capacitor) ou dans votre dossier Backup / Téléchargements sur navigateur/PWA.',
     ],
     targetRoute: 'admin',
-    actionLabel: 'Ouvrir Paramètres & Sécurité',
+    actionLabel: 'Ouvrir Paramètres',
+  },
+  {
+    id: 'finance_module',
+    title: 'Finance : Charges par App, Résultat, Trésorerie, Créances, Dettes',
+    category: 'Pilotage financier',
+    summary:
+      'Affectez vos dépenses et budgets publicitaires (Meta Ads, Google Ads, Cloud) à chaque application, calculez le résultat net par app et pilotez trésorerie, créances et dettes.',
+    steps: [
+      '1. Charges et Pub : imputez hébergement, publicité ciblée, salaires ou achats fournisseurs à une application précise pour suivre son coût réel.',
+      '2. Compte de Résultat : calcule la marge nette globale et par application (CA net facturé moins charges et publicités affectées) avec analyses BI intégrées.',
+      '3. Trésorerie : consolide automatiquement encaissements clients, charges décaissées, remboursements de dettes et apports/retraits manuels par compte.',
+      '4. Créances et Dettes : répertorie factures clients impayées ainsi que dettes fournisseurs, charges à payer, emprunts et charges sociales/fiscales.',
+    ],
+    targetRoute: 'finance',
+    actionLabel: 'Ouvrir Finance',
   },
 ];
 

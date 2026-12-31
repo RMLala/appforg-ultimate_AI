@@ -1,6 +1,10 @@
 import type {
   CompanyConfig,
+  DebtKind,
+  DebtRecord,
   DocumentLine,
+  ExpenseAllocationScope,
+  ExpenseRecord,
   InvoiceRecord,
   LeadStage,
   LicenseMode,
@@ -15,6 +19,7 @@ import type {
   QuoteStatus,
   ResourceKey,
   Role,
+  TreasuryMovement,
   WorkspaceState,
 } from '../types';
 
@@ -59,6 +64,7 @@ export const RESOURCES: ResourceKey[] = [
   'licences',
   'operations',
   'reporting',
+  'finance',
   'admin',
   'journal',
   'guide',
@@ -76,6 +82,7 @@ export const PERMS: Record<Role, Partial<Record<ResourceKey, PermLevel>>> = {
     licences: 'rw',
     operations: 'rw',
     reporting: 'rw',
+    finance: 'rw',
     admin: 'rw',
     journal: 'rw',
     guide: 'r',
@@ -91,6 +98,7 @@ export const PERMS: Record<Role, Partial<Record<ResourceKey, PermLevel>>> = {
     licences: 'rw',
     operations: 'r',
     reporting: 'rw',
+    finance: 'rw',
     admin: 'r',
     journal: 'r',
     guide: 'r',
@@ -105,6 +113,7 @@ export const PERMS: Record<Role, Partial<Record<ResourceKey, PermLevel>>> = {
     projets: 'r',
     licences: 'r',
     reporting: 'r',
+    finance: 'r',
     guide: 'r',
   },
   'Gestionnaire de projets': {
@@ -117,6 +126,7 @@ export const PERMS: Record<Role, Partial<Record<ResourceKey, PermLevel>>> = {
     licences: 'r',
     operations: 'rw',
     reporting: 'r',
+    finance: 'r',
     guide: 'r',
   },
   Développeur: {
@@ -322,17 +332,31 @@ export function monthLabelFr(monthStr: string): string {
   return d.toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' });
 }
 
+export function parseFlexibleTimestamp(raw?: string | null): number {
+  if (!raw) return Number.NaN;
+  const s = String(raw).trim();
+  if (!s) return Number.NaN;
+  if (/^\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(s)
+    ? `${s.replace(' ', 'T')}${s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s) ? '' : 'Z'}`
+    : s;
+  return Date.parse(normalized);
+}
+
 export function dateFr(iso?: string | null): string {
   if (!iso) return '—';
   if (/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso.slice(0, 10).split('-').reverse().join('/');
-  const dt = new Date(iso);
-  return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString('fr-FR');
+  const ms = parseFlexibleTimestamp(iso);
+  return Number.isNaN(ms) ? '—' : new Date(ms).toLocaleDateString('fr-FR');
 }
 
 export function dateTimeFr(iso?: string | null): string {
   if (!iso) return '—';
-  const dt = new Date(iso);
-  return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleString('fr-FR');
+  const ms = parseFlexibleTimestamp(iso);
+  return Number.isNaN(ms) ? '—' : new Date(ms).toLocaleString('fr-FR');
 }
 
 export function uid(): string {
@@ -620,7 +644,7 @@ export function isValidPin4(pin: unknown): boolean {
 
 /** Validate AppForge V3 license mode rules before issuing */
 export function validateLicenseEmission(params: {
-  product: Pick<ProductRecord, 'identifiant' | 'cloudEnabled' | 'workspaceEnabled' | 'collaborationEnabled' | 'maxUsers' | 'maxDevices' | 'status'>;
+  product?: Pick<ProductRecord, 'identifiant' | 'cloudEnabled' | 'workspaceEnabled' | 'collaborationEnabled' | 'maxUsers' | 'maxDevices' | 'status'>;
   plan: LicensePlan;
   licenseMode: LicenseMode;
   maxDevices: number;
@@ -634,17 +658,20 @@ export function validateLicenseEmission(params: {
     params.plan === 'essai 7 jours' ||
     Boolean(params.freeDirect);
 
-  if (!isOwner && params.product.status !== 'actif') {
+  if (!isOwner && !params.product) {
+    return 'Application / produit introuvable.';
+  }
+  if (!isOwner && params.product && params.product.status !== 'actif') {
     return 'Le produit sélectionné est inactif.';
   }
-  const cap = isOwner ? 10 : Math.min(10, Math.max(1, params.product.maxDevices || 10));
+  const cap = isOwner ? 10 : Math.min(10, Math.max(1, params.product?.maxDevices || 10));
   if (!Number.isInteger(params.maxDevices) || params.maxDevices < 1 || params.maxDevices > cap) {
     return `Le nombre d’appareils doit être compris entre 1 et ${cap}${isOwner ? '.' : ' (plafond produit).'}`;
   }
   if (!isInternal && !String(params.paymentReference || '').trim()) {
     return 'Une référence de paiement confirmé est requise pour une licence commerciale (ou cochez « Attribution directe / gratuite »).';
   }
-  if (!isOwner && params.licenseMode === 'collaborative') {
+  if (!isOwner && params.licenseMode === 'collaborative' && params.product) {
     if (!params.product.cloudEnabled || !params.product.workspaceEnabled || !params.product.collaborationEnabled || (params.product.maxUsers || 1) < 2) {
       return 'La collaboration doit être activée dans la politique du produit avant de créer une licence collaborative.';
     }
@@ -784,13 +811,13 @@ export function isLicenseExpiredDate(expiresAt: string | undefined, status: stri
 
 /** V3-R2 rule: always derive displayed trial duration from Worker server timestamps */
 export function trialDurationLabel(meta: { startedAt?: string | null; expiresAt?: string | null }): string {
-  const start = Date.parse(meta.startedAt || '');
-  const end = Date.parse(meta.expiresAt || '');
+  const start = parseFlexibleTimestamp(meta.startedAt);
+  const end = parseFlexibleTimestamp(meta.expiresAt);
   if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
     const hours = Math.max(1, Math.round((end - start) / 3600000));
     return hours % 24 === 0 && hours >= 120 ? `Essai ${Math.round(hours / 24)} jours` : `Essai ${hours} h`;
   }
-  return 'Essai gratuit';
+  return 'Essai 7 jours';
 }
 
 /** Identify active clients with no order or support ticket activity in the last N days */
@@ -914,6 +941,466 @@ export function agingReceivables(state: WorkspaceState, now = new Date()) {
   return buckets;
 }
 
+// ---------- Finance Module: Charges, Compte de Résultat, Trésorerie, Créances & Dettes ----------
+export const EXPENSE_CATEGORIES = [
+  'Infrastructure & Cloud',
+  'Salaires & Prestataires',
+  'Loyer & Bureaux',
+  'Logiciels & Licences',
+  'Matériel & Équipement',
+  'Marketing & Acquisition',
+  'Transport & Déplacements',
+  'Télécom & Internet',
+  'Impôts, Taxes & Frais légaux',
+  'Frais bancaires & Mobile Money',
+  'Autre',
+] as const;
+
+export const DEBT_KINDS: Array<{ value: DebtKind; label: string }> = [
+  { value: 'fournisseur', label: 'Dette fournisseur' },
+  { value: 'emprunt', label: 'Emprunt / Crédit' },
+  { value: 'fiscal_social', label: 'Dette fiscale / sociale' },
+  { value: 'autre', label: 'Autre engagement' },
+];
+
+export function expenseRemaining(e: Pick<ExpenseRecord, 'amount' | 'paidAmount'>): number {
+  const total = Math.max(0, Number(e.amount) || 0);
+  const paid = Math.min(total, Math.max(0, Number(e.paidAmount) || 0));
+  return round2(total - paid);
+}
+
+export function debtRemaining(d: Pick<DebtRecord, 'principal' | 'paidAmount'>): number {
+  const total = Math.max(0, Number(d.principal) || 0);
+  const paid = Math.min(total, Math.max(0, Number(d.paidAmount) || 0));
+  return round2(total - paid);
+}
+
+export function resolveExpenseAppTargets(
+  exp: Pick<ExpenseRecord, 'allocationScope' | 'productId' | 'productIds'>,
+  products: ProductRecord[]
+): { scope: ExpenseAllocationScope; productIds: string[] } {
+  const validSet = new Set(products.map((p) => p.id));
+  if (exp.allocationScope === 'all') {
+    const active = products.filter((p) => p.status === 'actif');
+    const targetList = (active.length ? active : products).map((p) => p.id);
+    return { scope: 'all', productIds: targetList };
+  }
+  if (exp.allocationScope === 'selected') {
+    const rawIds = Array.isArray(exp.productIds) ? exp.productIds : [];
+    const uniqueIds = Array.from(new Set(rawIds.filter((id) => validSet.has(id))));
+    return { scope: 'selected', productIds: uniqueIds };
+  }
+  if (exp.allocationScope === 'none') {
+    return { scope: 'none', productIds: [] };
+  }
+  if (exp.allocationScope === 'single' || exp.productId) {
+    const pid = (exp.productId || exp.productIds?.[0] || '').trim();
+    return pid ? { scope: 'single', productIds: [pid] } : { scope: 'none', productIds: [] };
+  }
+  return { scope: 'none', productIds: [] };
+}
+
+export function isDemoEntry(item: {
+  id?: string;
+  number?: string;
+  identifiant?: string;
+  name?: string;
+  title?: string;
+  label?: string;
+  creditor?: string;
+  appName?: string;
+  company?: string;
+}): boolean {
+  if (item.id && item.id.startsWith('demo-')) return true;
+  if (item.number && /-DEMO-/i.test(item.number)) return true;
+  if (item.identifiant && ['APP-STOCK', 'APP-CAISSE', 'SUR-MESURE'].includes(item.identifiant)) return true;
+  const labels = [item.name, item.title, item.label, item.creditor, item.appName, item.company];
+  return labels.some((v) => typeof v === 'string' && v.includes('[Démo]'));
+}
+
+export function countDemoRecords(state: WorkspaceState): number {
+  const lists = [
+    state.clients,
+    state.leads,
+    state.products,
+    state.quotes,
+    state.orders,
+    state.invoices,
+    state.credits,
+    state.payments,
+    state.projects,
+    state.licenses,
+    state.operations,
+    state.blueprints,
+    state.expenses || [],
+    state.debts || [],
+    state.treasury || [],
+  ];
+  let total = 0;
+  for (const list of lists) {
+    for (const item of list) {
+      if (isDemoEntry(item as Parameters<typeof isDemoEntry>[0])) total += 1;
+    }
+  }
+  return total;
+}
+
+export interface FinanceSummary {
+  caFactureNet: number;
+  encaissementsClients: number;
+  chargesTotales: number;
+  chargesPayees: number;
+  chargesAPayer: number;
+  chargesParCategorie: Array<{
+    category: string;
+    total: number;
+    paid: number;
+    remaining: number;
+    count: number;
+  }>;
+  resultatExploitation: number;
+  resultatTresorerie: number;
+  margeNettePct: number;
+  tresorerieTotale: number;
+  tresorerieEntrees: number;
+  tresorerieSorties: number;
+  entreesPeriode: number;
+  sortiesPeriode: number;
+  fluxNetPeriode: number;
+  comptesTresorerie: Array<{
+    account: string;
+    inflows: number;
+    outflows: number;
+    balance: number;
+  }>;
+  creancesClients: number;
+  creancesEchues: number;
+  dettesFournisseursCharges: number;
+  dettesFinancieres: number;
+  dettesTotales: number;
+  dettesEchues: number;
+  situationNetteCourante: number;
+  sharedAllAppsCharges: number;
+  sharedAllAppsCount: number;
+  chargesParApplication: Array<{
+    productId: string;
+    productCode: string;
+    productName: string;
+    productIcon?: string;
+    productCategory?: string;
+    revenu: number;
+    chargesDirectes: number;
+    chargesPartagees: number;
+    charges: number;
+    chargesPayees: number;
+    margeNette: number;
+    expenseCount: number;
+    sharedExpenseCount: number;
+    activeLicenses: number;
+  }>;
+}
+
+export function computeFinanceSummary(
+  state: WorkspaceState,
+  bounds?: { startDay?: string; endDay?: string },
+  today = isoDay()
+): FinanceSummary {
+  const expenses = state.expenses || [];
+  const debts = state.debts || [];
+  const treasury = state.treasury || [];
+
+  const inRange = (day?: string) => {
+    if (!bounds?.startDay && !bounds?.endDay) return true;
+    const d = (day || '').slice(0, 10);
+    if (!d) return false;
+    if (bounds.startDay && d < bounds.startDay) return false;
+    if (bounds.endDay && d > bounds.endDay) return false;
+    return true;
+  };
+
+  // Period Revenue & Cash Collections
+  const caFactureNet = round2(
+    state.invoices
+      .filter((i) => inRange(i.issuedAt))
+      .reduce((s, i) => s + invoiceNet(state, i), 0)
+  );
+  const confirmedPayments = state.payments.filter((p) => p.status === 'confirmé');
+  const encaissementsClients = round2(
+    confirmedPayments
+      .filter((p) => inRange(p.confirmedAt || p.createdDay))
+      .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+  );
+
+  // Period Expenses (Charges)
+  const periodExpenses = expenses.filter((e) => inRange(e.date || e.createdDay));
+  let chargesTotales = 0;
+  let chargesPayees = 0;
+  const catMap = new Map<string, { category: string; total: number; paid: number; remaining: number; count: number }>();
+
+  for (const e of periodExpenses) {
+    const amt = Math.max(0, Number(e.amount) || 0);
+    const paid = Math.min(amt, Math.max(0, Number(e.paidAmount) || 0));
+    const rem = round2(amt - paid);
+    chargesTotales = round2(chargesTotales + amt);
+    chargesPayees = round2(chargesPayees + paid);
+    const cat = e.category || 'Autre';
+    const row = catMap.get(cat) || { category: cat, total: 0, paid: 0, remaining: 0, count: 0 };
+    row.total = round2(row.total + amt);
+    row.paid = round2(row.paid + paid);
+    row.remaining = round2(row.remaining + rem);
+    row.count += 1;
+    catMap.set(cat, row);
+  }
+  const chargesAPayer = round2(chargesTotales - chargesPayees);
+  const chargesParCategorie = [...catMap.values()].sort((a, b) => b.total - a.total);
+
+  // Operating & Cash Result
+  const resultatExploitation = round2(caFactureNet - chargesTotales);
+  const resultatTresorerie = round2(encaissementsClients - chargesPayees);
+  const margeNettePct = caFactureNet > 0 ? round2((resultatExploitation / caFactureNet) * 100) : 0;
+
+  // Global Real-time Treasury Balances per Account/Method
+  const accountsMap = new Map<string, { account: string; inflows: number; outflows: number; balance: number }>();
+  const addCashFlow = (accountRaw: string, delta: number, day: string, isInPeriodTrack = true) => {
+    const account = (accountRaw || 'Espèces').trim() || 'Espèces';
+    const row = accountsMap.get(account) || { account, inflows: 0, outflows: 0, balance: 0 };
+    if (delta >= 0) {
+      row.inflows = round2(row.inflows + delta);
+      if (isInPeriodTrack && inRange(day)) entreesPeriode = round2(entreesPeriode + delta);
+    } else {
+      const out = Math.abs(delta);
+      row.outflows = round2(row.outflows + out);
+      if (isInPeriodTrack && inRange(day)) sortiesPeriode = round2(sortiesPeriode + out);
+    }
+    row.balance = round2(row.inflows - row.outflows);
+    accountsMap.set(account, row);
+  };
+
+  let entreesPeriode = 0;
+  let sortiesPeriode = 0;
+
+  for (const p of confirmedPayments) {
+    addCashFlow(p.method || 'Autre', Math.max(0, Number(p.amount) || 0), p.confirmedAt || p.createdDay);
+  }
+  for (const m of treasury) {
+    const amt = Math.max(0, Number(m.amount) || 0);
+    addCashFlow(m.account || 'Espèces', m.kind === 'entrée' ? amt : -amt, m.date || m.createdDay);
+  }
+  for (const e of expenses) {
+    const paid = Math.min(Math.max(0, Number(e.amount) || 0), Math.max(0, Number(e.paidAmount) || 0));
+    if (paid > EPS) {
+      addCashFlow(e.paymentMethod || 'Espèces', -paid, e.date || e.createdDay);
+    }
+  }
+  for (const d of debts) {
+    const paid = Math.min(Math.max(0, Number(d.principal) || 0), Math.max(0, Number(d.paidAmount) || 0));
+    if (paid > EPS) {
+      addCashFlow(d.paymentMethod || 'Virement', -paid, d.date || d.createdDay);
+    }
+  }
+
+  const comptesTresorerie = [...accountsMap.values()].sort((a, b) => b.balance - a.balance);
+  const tresorerieEntrees = round2(comptesTresorerie.reduce((s, c) => s + c.inflows, 0));
+  const tresorerieSorties = round2(comptesTresorerie.reduce((s, c) => s + c.outflows, 0));
+  const tresorerieTotale = round2(tresorerieEntrees - tresorerieSorties);
+  const fluxNetPeriode = round2(entreesPeriode - sortiesPeriode);
+
+  // Global Receivables & Payables (Balance Sheet View)
+  const creancesClients = round2(state.invoices.reduce((s, inv) => s + Math.max(0, invoiceDue(state, inv)), 0));
+  const creancesEchues = round2(
+    state.invoices
+      .filter((inv) => inv.dueDate && inv.dueDate < today && invoiceDue(state, inv) > EPS)
+      .reduce((s, inv) => s + Math.max(0, invoiceDue(state, inv)), 0)
+  );
+
+  const dettesFournisseursCharges = round2(expenses.reduce((s, e) => s + expenseRemaining(e), 0));
+  const dettesFinancieres = round2(debts.reduce((s, d) => s + debtRemaining(d), 0));
+  const dettesTotales = round2(dettesFournisseursCharges + dettesFinancieres);
+  const dettesEchues = round2(
+    expenses
+      .filter((e) => e.dueDate && e.dueDate < today && expenseRemaining(e) > EPS)
+      .reduce((s, e) => s + expenseRemaining(e), 0) +
+      debts
+        .filter((d) => d.dueDate && d.dueDate < today && debtRemaining(d) > EPS)
+        .reduce((s, d) => s + debtRemaining(d), 0)
+  );
+
+  const situationNetteCourante = round2(tresorerieTotale + creancesClients - dettesTotales);
+
+  // Per-Application Profitability (Revenue vs Direct & Shared Charges / Ads)
+  const appMap = new Map<
+    string,
+    {
+      productId: string;
+      productCode: string;
+      productName: string;
+      productIcon?: string;
+      productCategory?: string;
+      revenu: number;
+      chargesDirectes: number;
+      chargesPartagees: number;
+      charges: number;
+      chargesPayees: number;
+      margeNette: number;
+      expenseCount: number;
+      sharedExpenseCount: number;
+      activeLicenses: number;
+    }
+  >();
+  for (const p of state.products) {
+    appMap.set(p.id, {
+      productId: p.id,
+      productCode: p.identifiant,
+      productName: p.name,
+      productIcon: p.icon,
+      productCategory: p.category,
+      revenu: 0,
+      chargesDirectes: 0,
+      chargesPartagees: 0,
+      charges: 0,
+      chargesPayees: 0,
+      margeNette: 0,
+      expenseCount: 0,
+      sharedExpenseCount: 0,
+      activeLicenses: 0,
+    });
+  }
+  for (const o of state.orders) {
+    if (!inRange(o.createdDay)) continue;
+    for (const l of o.lines || []) {
+      if (!l.productId) continue;
+      const row = appMap.get(l.productId);
+      if (row) row.revenu = round2(row.revenu + (Number(l.total) || 0));
+    }
+  }
+  for (const lic of state.licenses) {
+    if (lic.status !== 'active') continue;
+    const row = appMap.get(lic.productId) || [...appMap.values()].find((r) => r.productCode === lic.productCode);
+    if (row) row.activeLicenses += 1;
+  }
+
+  let sharedAllAppsCharges = 0;
+  let sharedAllAppsCount = 0;
+  const splitEvenly = (total: number, count: number): number[] => {
+    if (count <= 0) return [];
+    const base = Math.floor((total * 100) / count) / 100;
+    const shares = Array.from({ length: count }, () => base);
+    const allocated = round2(base * count);
+    const diff = round2(total - allocated);
+    if (Math.abs(diff) > 0) shares[0] = round2(shares[0] + diff);
+    return shares;
+  };
+
+  for (const e of periodExpenses) {
+    const amt = Math.max(0, Number(e.amount) || 0);
+    const paid = Math.min(amt, Math.max(0, Number(e.paidAmount) || 0));
+    const { scope, productIds } = resolveExpenseAppTargets(e, state.products);
+    if (scope === 'all') {
+      sharedAllAppsCharges = round2(sharedAllAppsCharges + amt);
+      sharedAllAppsCount += 1;
+    }
+    if (!productIds.length) continue;
+
+    if (scope === 'single') {
+      const pid = productIds[0];
+      const row =
+        appMap.get(pid) || {
+          productId: pid,
+          productCode: 'APP',
+          productName: 'Application archivée',
+          revenu: 0,
+          chargesDirectes: 0,
+          chargesPartagees: 0,
+          charges: 0,
+          chargesPayees: 0,
+          margeNette: 0,
+          expenseCount: 0,
+          sharedExpenseCount: 0,
+          activeLicenses: 0,
+        };
+      row.chargesDirectes = round2(row.chargesDirectes + amt);
+      row.charges = round2(row.charges + amt);
+      row.chargesPayees = round2(row.chargesPayees + paid);
+      row.expenseCount += 1;
+      appMap.set(row.productId, row);
+    } else {
+      const amtShares = splitEvenly(amt, productIds.length);
+      const paidShares = splitEvenly(paid, productIds.length);
+      productIds.forEach((pid, idx) => {
+        const row = appMap.get(pid);
+        if (!row) return;
+        const shareAmt = amtShares[idx] || 0;
+        const sharePaid = paidShares[idx] || 0;
+        row.chargesPartagees = round2(row.chargesPartagees + shareAmt);
+        row.charges = round2(row.charges + shareAmt);
+        row.chargesPayees = round2(row.chargesPayees + sharePaid);
+        row.expenseCount += 1;
+        row.sharedExpenseCount += 1;
+        appMap.set(row.productId, row);
+      });
+    }
+  }
+
+  const chargesParApplication = [...appMap.values()]
+    .map((r) => ({ ...r, margeNette: round2(r.revenu - r.charges) }))
+    .filter((r) => r.expenseCount > 0 || r.revenu > EPS || r.activeLicenses > 0)
+    .sort((a, b) => b.charges - a.charges || b.revenu - a.revenu || a.productName.localeCompare(b.productName, 'fr'));
+
+  return {
+    caFactureNet,
+    encaissementsClients,
+    chargesTotales,
+    chargesPayees,
+    chargesAPayer,
+    chargesParCategorie,
+    resultatExploitation,
+    resultatTresorerie,
+    margeNettePct,
+    tresorerieTotale,
+    tresorerieEntrees,
+    tresorerieSorties,
+    entreesPeriode,
+    sortiesPeriode,
+    fluxNetPeriode,
+    comptesTresorerie,
+    creancesClients,
+    creancesEchues,
+    dettesFournisseursCharges,
+    dettesFinancieres,
+    dettesTotales,
+    dettesEchues,
+    situationNetteCourante,
+    sharedAllAppsCharges,
+    sharedAllAppsCount,
+    chargesParApplication,
+  };
+}
+
+export function financeMonthlySeries(state: WorkspaceState, monthsCount = 6, now = new Date()) {
+  const months: string[] = [];
+  let cur = isoDay(now).slice(0, 7);
+  for (let i = 0; i < monthsCount; i++) {
+    months.unshift(cur);
+    cur = prevMonth(cur);
+  }
+  const expenses = state.expenses || [];
+  return months.map((m) => {
+    const ca = round2(
+      state.invoices.filter((i) => i.issuedAt.startsWith(m)).reduce((s, i) => s + invoiceNet(state, i), 0)
+    );
+    const encaisse = round2(
+      state.payments
+        .filter((p) => p.status === 'confirmé' && (p.confirmedAt || p.createdDay || '').startsWith(m))
+        .reduce((s, p) => s + p.amount, 0)
+    );
+    const charges = round2(
+      expenses.filter((e) => (e.date || e.createdDay || '').startsWith(m)).reduce((s, e) => s + (Number(e.amount) || 0), 0)
+    );
+    const resultat = round2(ca - charges);
+    return { month: m, label: monthLabelFr(m), ca, encaisse, charges, resultat };
+  });
+}
+
 /** CSV export helper with formula-injection protection */
 export function buildCsv(headers: string[], rows: Array<Array<string | number | boolean | null | undefined>>): string {
   const cell = (v: unknown) => {
@@ -964,6 +1451,9 @@ export interface ValidatedBackup {
   licenses: Record<string, unknown>[];
   operations: Record<string, unknown>[];
   blueprints: Record<string, unknown>[];
+  expenses: Record<string, unknown>[];
+  debts: Record<string, unknown>[];
+  treasury: Record<string, unknown>[];
   warnings: string[];
 }
 
@@ -1047,11 +1537,27 @@ export function validateBackupPayload(rawText: string): ValidatedBackup {
   const licenses = ensureList('licenses');
   const operations = Array.isArray(obj.operations) ? ensureList('operations') : [];
   const blueprints = Array.isArray(obj.blueprints) ? ensureList('blueprints') : [];
+  const expenses = Array.isArray(obj.expenses) ? ensureList('expenses') : [];
+  for (const exp of expenses) {
+    if (!(Number(exp.amount) > 0)) fail(`Charge invalide (${String(exp.number || '?')}) : montant ≤ 0.`);
+  }
+  const debts = Array.isArray(obj.debts) ? ensureList('debts') : [];
+  for (const debt of debts) {
+    if (!(Number(debt.principal) > 0)) fail(`Dette invalide (${String(debt.number || '?')}) : principal ≤ 0.`);
+  }
+  const treasury = Array.isArray(obj.treasury) ? ensureList('treasury') : [];
+  for (const tr of treasury) {
+    if (!(Number(tr.amount) > 0)) fail(`Mouvement trésorerie invalide (${String(tr.number || '?')}) : montant ≤ 0.`);
+  }
 
   if (schema === 1) warnings.push('Sauvegarde Phase 1 (asu_v1) détectée : les licences héritées sont migrées vers le format V3 (essai 7 jours, mode individuelle par défaut).');
   if (Array.isArray(obj.users) && obj.users.length > 0) warnings.push(`${obj.users.length} profil(s) local(aux) ignoré(s) : l’authentification utilise désormais Google Sign-In et les invitations RBAC.`);
-  if (leads.length + clients.length + products.length + quotes.length + orders.length + invoices.length + payments.length + credits.length + projects.length + licenses.length + operations.length + blueprints.length > 1500) {
-    fail('La sauvegarde dépasse la limite de 1 500 enregistrements par import.');
+  if (
+    leads.length + clients.length + products.length + quotes.length + orders.length + invoices.length +
+    payments.length + credits.length + projects.length + licenses.length + operations.length +
+    blueprints.length + expenses.length + debts.length + treasury.length > 2500
+  ) {
+    fail('La sauvegarde dépasse la limite de 2 500 enregistrements par import.');
   }
 
   return {
@@ -1070,6 +1576,9 @@ export function validateBackupPayload(rawText: string): ValidatedBackup {
     licenses,
     operations,
     blueprints,
+    expenses,
+    debts,
+    treasury,
     warnings,
   };
 }

@@ -1,5 +1,5 @@
 import { auth } from './firebase';
-import { computeKpis, formatMoney, inactiveClients } from '../domain/domain';
+import { computeFinanceSummary, computeKpis, formatMoney, inactiveClients } from '../domain/domain';
 import type { AiChatMessage, BlueprintSpec, WorkspaceState } from '../types';
 
 export type { AiChatMessage };
@@ -69,6 +69,7 @@ export async function chatWithAiAssistant(params: {
 export function buildWorkspaceAiContext(state: WorkspaceState): string {
   const cur = state.config.currency || 'Ar';
   const k = computeKpis(state);
+  const fin = computeFinanceSummary(state);
   const inactive = inactiveClients(state, new Date(), 180);
   const openLeads = state.leads
     .filter((l) => !l.clientId && l.stage !== 'Perdu')
@@ -88,6 +89,7 @@ export function buildWorkspaceAiContext(state: WorkspaceState): string {
   return [
     `Entreprise : ${state.config.name || 'AppForge Studio Business Ultimate'} | Devise : ${cur} | TVA : ${state.config.taxRate}% | Acompte défaut : ${state.config.defaultDepositPct}%`,
     `KPIs : CA net ${formatMoney(k.ca, cur)}, Encaissé ${formatMoney(k.encaisse, cur)}, Impayés ${formatMoney(k.impayes, cur)}, Créances ${formatMoney(k.creances, cur)}`,
+    `Finance : Charges ${formatMoney(fin.chargesTotales, cur)}, Résultat net ${formatMoney(fin.resultatExploitation, cur)} (marge ${fin.margeNettePct}%), Trésorerie ${formatMoney(fin.tresorerieTotale, cur)}, Dettes actives ${formatMoney(fin.dettesTotales, cur)}`,
     `Pipeline : ${state.leads.filter((l) => !l.clientId).length} prospects actifs, ${k.devisAttente} devis envoyés (${k.devisExpires} expirés), ${k.commandesEnCours} commandes en cours, ${state.blueprints.length} conceptions guidées`,
     `Licences & rétention : ${k.licencesActives} actives (${k.licencesCollab} collaboratives), ${k.licencesExpirant} expirant sous 30j, ${inactive.length} clients inactifs (+180j)`,
     openLeads ? `Prospects récents :\n${openLeads}` : '',

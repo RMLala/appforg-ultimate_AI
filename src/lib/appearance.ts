@@ -177,4 +177,11 @@ export function applyAppearanceToDocument(pref: UserAppearancePref) {
   root.style.setProperty('--app-accent-soft', dark ? palette.softDark : palette.softLight);
   root.style.setProperty('--app-accent-text', dark ? palette.textDark : palette.textLight);
   root.style.fontSize = scale.rootPx;
+  root.style.colorScheme = dark ? 'dark' : 'light';
+
+  const nextThemeColor = dark ? '#0f172a' : '#ffffff';
+  const themeMeta = document.getElementById('app-theme-color') || document.querySelector('meta[name="theme-color"]:not([media])');
+  if (themeMeta) {
+    themeMeta.setAttribute('content', nextThemeColor);
+  }
 }

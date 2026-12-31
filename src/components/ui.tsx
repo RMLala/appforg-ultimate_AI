@@ -1,5 +1,5 @@
-import React, { useEffect, useRef } from 'react';
-import { AlertTriangle, CheckCircle2, Info, Search, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, HelpCircle, Info, Search, X } from 'lucide-react';
 
 export function statusTextClass(label: string): string {
   const t = label.toLowerCase();
@@ -64,7 +64,7 @@ export function Input({
   return (
     <input
       {...props}
-      className={`${hasWidth ? '' : 'w-full'} rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
+      className={`${hasWidth ? '' : 'w-full'} min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
     />
   );
 }
@@ -78,7 +78,7 @@ export function Select({
   return (
     <select
       {...props}
-      className={`${hasWidth ? '' : 'w-full'} rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
+      className={`${hasWidth ? '' : 'w-full'} min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
     >
       {children}
     </select>
@@ -92,7 +92,7 @@ export function Textarea({
   return (
     <textarea
       {...props}
-      className={`w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
+      className={`w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
     />
   );
 }
@@ -168,7 +168,7 @@ export function SectionCard({
 }) {
   return (
     <section
-      className={`rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 ${className}`}
+      className={`rounded-xl border border-slate-200 bg-white p-4 sm:p-5 dark:border-slate-800 dark:bg-slate-900 ${className}`}
     >
       {(title || action) && (
         <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -184,17 +184,119 @@ export function SectionCard({
   );
 }
 
+export function FormulaTooltip({
+  title,
+  formula,
+  note,
+  align = 'right',
+}: {
+  title?: string;
+  formula: string;
+  note?: string;
+  align?: 'left' | 'right';
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: MouseEvent | TouchEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointer);
+    document.addEventListener('touchstart', onPointer, { passive: true });
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onPointer);
+      document.removeEventListener('touchstart', onPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <div
+      ref={wrapRef}
+      className="relative inline-flex items-center"
+      onMouseEnter={() => {
+        if (typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches) {
+          setOpen(true);
+        }
+      }}
+      onMouseLeave={() => {
+        if (typeof window !== 'undefined' && window.matchMedia('(hover: hover)').matches) {
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-label={title ? `Formule : ${title}` : 'Voir la formule de calcul'}
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors sm:h-6 sm:w-6 ${
+          open
+            ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+            : 'text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+        }`}
+      >
+        <HelpCircle className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <div
+          role="tooltip"
+          onClick={(e) => e.stopPropagation()}
+          className={`absolute top-full z-40 mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 text-left text-xs shadow-xl sm:w-72 dark:border-slate-700 dark:bg-slate-900 ${
+            align === 'left' ? 'left-0' : 'right-0'
+          }`}
+        >
+          {title && (
+            <div className="mb-1 flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-slate-100">
+              <span>{title}</span>
+              <button
+                type="button"
+                aria-label="Fermer l’info-bulle"
+                onClick={() => setOpen(false)}
+                className="rounded p-0.5 text-slate-400 hover:text-slate-700 sm:hidden dark:hover:text-slate-200"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+          <div className="font-mono text-[11px] leading-relaxed text-blue-700 dark:text-blue-300">{formula}</div>
+          {note && <div className="mt-1.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{note}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function KpiCard({
   label,
   value,
   sub,
   tone = 'neutral',
+  formula,
+  formulaTitle,
+  formulaNote,
+  clickHint,
   onClick,
 }: {
   label: string;
   value: string | number;
   sub?: string;
   tone?: 'neutral' | 'ok' | 'warn' | 'bad';
+  formula?: string;
+  formulaTitle?: string;
+  formulaNote?: string;
+  clickHint?: string;
   onClick?: () => void;
 }) {
   const toneClass =
@@ -205,19 +307,47 @@ export function KpiCard({
         : tone === 'bad'
           ? 'text-rose-700 dark:text-rose-400'
           : 'text-slate-900 dark:text-slate-100';
-  const Wrapper = onClick ? 'button' : 'div';
+
+  const cardClass = `relative rounded-xl border border-slate-200 bg-white text-left transition-colors dark:border-slate-800 dark:bg-slate-900 ${
+    onClick ? 'hover:border-blue-400 hover:bg-slate-50/60 dark:hover:border-blue-500 dark:hover:bg-slate-800/40' : ''
+  }`;
+
+  const body = (
+    <>
+      <div className={`text-xs font-medium text-slate-500 dark:text-slate-400 ${formula ? 'pr-7' : ''}`}>{label}</div>
+      <div className={`mt-1.5 font-mono text-base font-semibold tabular-nums sm:text-lg ${toneClass}`}>{value}</div>
+      {(sub || onClick) && (
+        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+          <span className="min-w-0 truncate">{sub || ''}</span>
+          {onClick && (
+            <span className="shrink-0 font-medium text-blue-600 dark:text-blue-400">
+              {clickHint || 'Ouvrir →'}
+            </span>
+          )}
+        </div>
+      )}
+    </>
+  );
+
   return (
-    <Wrapper
-      type={onClick ? 'button' : undefined}
-      onClick={onClick}
-      className={`rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors dark:border-slate-800 dark:bg-slate-900 ${
-        onClick ? 'hover:border-blue-400 dark:hover:border-blue-600' : ''
-      }`}
-    >
-      <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{label}</div>
-      <div className={`mt-1.5 font-mono text-lg font-semibold tabular-nums ${toneClass}`}>{value}</div>
-      {sub && <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sub}</div>}
-    </Wrapper>
+    <div className={cardClass}>
+      {onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className="block h-full w-full rounded-xl p-3.5 text-left active:scale-[0.99] sm:p-4"
+        >
+          {body}
+        </button>
+      ) : (
+        <div className="p-3.5 sm:p-4">{body}</div>
+      )}
+      {formula && (
+        <div className="absolute top-2.5 right-2.5 z-10">
+          <FormulaTooltip title={formulaTitle || label} formula={formula} note={formulaNote} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -290,7 +420,7 @@ export function Modal({
           : 'max-w-2xl';
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 p-0 pt-6 pb-safe backdrop-blur-[1px] sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -299,23 +429,23 @@ export function Modal({
       aria-label={title}
     >
       <div
-        className={`max-h-[92vh] w-full ${maxW} overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900 flex flex-col`}
+        className={`flex max-h-[92dvh] w-full ${maxW} flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-xl dark:border-slate-800 dark:bg-slate-900`}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4 dark:border-slate-800">
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
             {subtitle && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
-        <div className="overflow-y-auto px-5 py-4">{children}</div>
+        <div className="overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
       </div>
     </div>
   );
@@ -393,7 +523,7 @@ export interface ToastMessage {
 export function ToastContainer({ toasts, onDismiss }: { toasts: ToastMessage[]; onDismiss: (id: string) => void }) {
   if (!toasts.length) return null;
   return (
-    <div className="pointer-events-none fixed bottom-20 right-4 z-[60] flex max-w-md flex-col gap-2 md:bottom-5">
+    <div className="pointer-events-none fixed left-3 right-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] z-[60] flex flex-col gap-2 sm:left-auto sm:right-4 sm:max-w-md lg:bottom-5">
       {toasts.map((t) => (
         <div
           key={t.id}
@@ -444,7 +574,7 @@ export class AppErrorBoundary extends React.Component<
         // plain error string
       }
       return (
-        <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
+        <div className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-50 p-4 sm:p-6 dark:bg-slate-950">
           <div className="max-w-lg rounded-xl border border-rose-200 bg-white p-6 dark:border-rose-900 dark:bg-slate-900">
             <h1 className="text-lg font-semibold text-rose-700 dark:text-rose-400">Une erreur est survenue</h1>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{friendly}</p>
@@ -471,7 +601,7 @@ export function TabBar<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
+    <div className="no-scrollbar flex items-center gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
       {tabs.map((tab) => (
         <button
           key={tab.id}

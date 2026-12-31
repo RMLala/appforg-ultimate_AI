@@ -130,6 +130,35 @@ function optNumVal(obj: Record<string, unknown>, ...keys: string[]): number | un
   return undefined;
 }
 
+function parseIsoDateVal(obj: Record<string, unknown>, ...keys: string[]): string {
+  for (const k of keys) {
+    const val = obj[k];
+    if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+      const ms = val < 1e12 ? val * 1000 : val;
+      const dt = new Date(ms);
+      if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+    }
+    if (typeof val === 'string') {
+      const s = val.trim();
+      if (!s) continue;
+      if (/^\d{10,13}$/.test(s)) {
+        const num = Number(s);
+        const ms = num < 1e12 ? num * 1000 : num;
+        const dt = new Date(ms);
+        if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+      }
+      // Normalize SQLite datetime("YYYY-MM-DD HH:MM:SS") -> ISO UTC
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?/.test(s)) {
+        const isoCandidate = `${s.replace(' ', 'T')}${s.endsWith('Z') || /[+-]\d{2}:?\d{2}$/.test(s) ? '' : 'Z'}`;
+        const dt = new Date(isoCandidate);
+        if (!Number.isNaN(dt.getTime())) return dt.toISOString();
+      }
+      return s;
+    }
+  }
+  return '';
+}
+
 function unwrapArray(data: unknown, keys: string[]): unknown[] {
   if (Array.isArray(data)) return data;
   const obj = asRecord(data);
@@ -255,15 +284,112 @@ export function normalizeCfLicense(raw: unknown): CfLicense {
 }
 
 export function normalizeCfTrial(raw: unknown): CfTrial {
-  const obj = asRecord(raw);
+  const base = asRecord(raw);
+  const nestedTrial = asRecord(base.trial);
+  const nestedMeta = asRecord(base.meta);
+  const nestedData = asRecord(base.data);
+  const obj: Record<string, unknown> = { ...nestedMeta, ...nestedData, ...nestedTrial, ...base };
+
+  let startedAt = parseIsoDateVal(
+    obj,
+    'startedAt',
+    'started_at',
+    'trialStartedAt',
+    'trial_started_at',
+    'startAt',
+    'start_at',
+    'startDate',
+    'start_date',
+    'activatedAt',
+    'activated_at',
+    'firstSeenAt',
+    'first_seen_at',
+    'createdAt',
+    'created_at',
+    'issuedAt',
+    'issued_at'
+  );
+  let expiresAt = parseIsoDateVal(
+    obj,
+    'expiresAt',
+    'expires_at',
+    'trialExpiresAt',
+    'trial_expires_at',
+    'expireAt',
+    'expire_at',
+    'endAt',
+    'end_at',
+    'endDate',
+    'end_date',
+    'validUntil',
+    'valid_until',
+    'expires'
+  );
+
+  const durationHours = optNumVal(obj, 'durationHours', 'duration_hours', 'trialHours', 'trial_hours');
+  const durationDays = optNumVal(obj, 'durationDays', 'duration_days', 'trialDays', 'trial_days');
+  const hoursSpan = durationHours && durationHours > 0 ? durationHours : durationDays && durationDays > 0 ? durationDays * 24 : 168;
+
+  if (startedAt && !expiresAt) {
+    const startMs = Date.parse(startedAt);
+    if (Number.isFinite(startMs)) {
+      expiresAt = new Date(startMs + hoursSpan * 3600000).toISOString();
+    }
+  } else if (!startedAt && expiresAt) {
+    const endMs = Date.parse(expiresAt);
+    if (Number.isFinite(endMs)) {
+      startedAt = new Date(endMs - hoursSpan * 3600000).toISOString();
+    }
+  }
+
+  const trialCount = optNumVal(
+    obj,
+    'trialCount',
+    'trial_count',
+    'activeCount',
+    'active_count',
+    'count',
+    'totalTrials',
+    'total_trials',
+    'downloads',
+    'downloadCount',
+    'download_count'
+  );
+
   return {
     ...obj,
     productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id').toUpperCase(),
-    installationHash: strVal(obj, 'installationHash', 'installation_hash', 'installationId', 'installation_id') || undefined,
-    deviceName: strVal(obj, 'deviceName', 'device_name') || undefined,
-    startedAt: strVal(obj, 'startedAt', 'started_at', 'createdAt', 'created_at') || undefined,
-    expiresAt: strVal(obj, 'expiresAt', 'expires_at') || undefined,
-    status: strVal(obj, 'status') || 'active',
+    installationHash:
+      strVal(
+        obj,
+        'installationHash',
+        'installation_hash',
+        'installationId',
+        'installation_id',
+        'deviceId',
+        'device_id',
+        'machineId',
+        'machine_id',
+        'hash',
+        'id'
+      ) || undefined,
+    deviceName:
+      strVal(
+        obj,
+        'deviceName',
+        'device_name',
+        'hostname',
+        'label',
+        'deviceLabel',
+        'device_label',
+        'platform',
+        'appVersion',
+        'app_version'
+      ) || undefined,
+    startedAt: startedAt || undefined,
+    expiresAt: expiresAt || undefined,
+    status: strVal(obj, 'status', 'state', 'trialStatus', 'trial_status') || 'active',
+    ...(trialCount !== undefined ? { trialCount } : {}),
   };
 }
 
@@ -352,6 +478,48 @@ export async function updateCfAppPolicy(session: CfSession, policy: Omit<CfAppPo
   );
   if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
   return normalizeCfAppPolicy(res.data, policy.productId.toUpperCase());
+}
+
+export async function registerAppInCloudflareAdmin(
+  session: CfSession,
+  payload: {
+    productId: string;
+    name: string;
+    description?: string;
+    cloudEnabled: boolean;
+    workspaceEnabled: boolean;
+    collaborationEnabled: boolean;
+    maxUsers: number;
+    maxDevices: number;
+  }
+): Promise<{ productId: string; alreadyExisted: boolean; policy: CfAppPolicy }> {
+  assertAuthSession(session);
+  const normalizedId = payload.productId.trim().toUpperCase();
+  let alreadyExisted = false;
+  try {
+    await createCfApp(session, {
+      productId: normalizedId,
+      name: payload.name.trim() || normalizedId,
+      description: payload.description?.trim() || undefined,
+    });
+  } catch (err) {
+    const cfErr = err instanceof CloudflareError ? err : null;
+    const msg = (cfErr?.message || (err instanceof Error ? err.message : '')).toLowerCase();
+    if (cfErr?.status === 409 || msg.includes('exist') || msg.includes('déjà') || msg.includes('duplicate')) {
+      alreadyExisted = true;
+    } else {
+      throw err;
+    }
+  }
+  const policy = await updateCfAppPolicy(session, {
+    productId: normalizedId,
+    cloudEnabled: payload.cloudEnabled,
+    workspaceEnabled: payload.workspaceEnabled,
+    collaborationEnabled: payload.collaborationEnabled,
+    maxUsers: Math.min(100, Math.max(1, Math.round(payload.maxUsers) || 1)),
+    maxDevices: Math.min(10, Math.max(1, Math.round(payload.maxDevices) || 3)),
+  });
+  return { productId: normalizedId, alreadyExisted, policy };
 }
 
 export async function fetchCfLicenses(session: CfSession, productId?: string): Promise<CfLicense[]> {

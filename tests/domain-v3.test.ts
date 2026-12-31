@@ -5,16 +5,21 @@ import {
   auditV3Compliance,
   buildCsv,
   checkProjectStageGuard,
+  computeFinanceSummary,
   computeKpis,
   computeLicenseExpiry,
   computeLines,
+  countDemoRecords,
+  dateFr,
   defaultCompanyConfig,
   DELIVERY_STEPS,
   DomainError,
+  financeMonthlySeries,
   inactiveClients,
   isValidPin4,
   orderSummary,
   parseStrictNumber,
+  resolveExpenseAppTargets,
   trialDurationLabel,
   validateBackupPayload,
   validateLicenseEmission,
@@ -30,7 +35,7 @@ import {
   normalizeBlueprintPolicy,
 } from '../src/domain/blueprint';
 import { buildAntiSuppressionMergedBackup, buildWorkspaceBackupJson, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
-import { normalizeCfApp, normalizeCfLicense } from '../src/lib/cloudflare';
+import { normalizeCfApp, normalizeCfLicense, normalizeCfTrial } from '../src/lib/cloudflare';
 import type { WorkspaceState } from '../src/types';
 
 function makeEmptyState(): WorkspaceState {
@@ -51,6 +56,9 @@ function makeEmptyState(): WorkspaceState {
     licenses: [],
     operations: [],
     blueprints: [],
+    expenses: [],
+    debts: [],
+    treasury: [],
     audit: [],
   };
 }
@@ -217,7 +225,7 @@ test('buildCsv neutralise les injections de formules', () => {
 test('trialDurationLabel lit les horodatages serveur Worker', () => {
   assert.equal(trialDurationLabel({ startedAt: '2026-12-01T00:00:00Z', expiresAt: '2026-12-08T00:00:00Z' }), 'Essai 7 jours');
   assert.equal(trialDurationLabel({ startedAt: '2026-12-01T00:00:00Z', expiresAt: '2026-12-04T00:00:00Z' }), 'Essai 72 h');
-  assert.equal(trialDurationLabel({}), 'Essai gratuit');
+  assert.equal(trialDurationLabel({}), 'Essai 7 jours');
 });
 
 test('DELIVERY_STEPS et inactiveClients sont cohérents', () => {
@@ -493,4 +501,460 @@ test('compareLocalVsRemoteSnapshot et buildAntiSuppressionMergedBackup préserve
   assert.equal(mergedCounters['LIC-2026'], 7);
 });
 
-console.log(`\n${passed} tests V3 réussis.`);
+test('OWNER MASTER autorise création sans produit catalogue ni paiement', () => {
+  assert.equal(
+    validateLicenseEmission({
+      product: undefined,
+      plan: 'owner',
+      licenseMode: 'owner_master',
+      maxDevices: 10,
+      paymentReference: '',
+    }),
+    null
+  );
+  assert.ok(
+    validateLicenseEmission({
+      product: undefined,
+      plan: 'owner',
+      licenseMode: 'individual',
+      maxDevices: 1,
+    })
+  );
+});
+
+test('normalizeCfTrial, dateFr et trialDurationLabel gèrent epoch Unix, SQLite datetime et imbrication', () => {
+  // 1. SQLite datetime UTC without T/Z, missing expiresAt -> derives +168h
+  const tSql = normalizeCfTrial({
+    id: 'tr-1',
+    product_id: 'app-stock',
+    started_at: '2026-12-01 08:30:00',
+    status: 'active',
+    trial_count: 3,
+  });
+  assert.equal(tSql.productId, 'APP-STOCK');
+  assert.ok(tSql.startedAt?.startsWith('2026-12-01T08:30:00'));
+  assert.ok(tSql.expiresAt?.startsWith('2026-12-08T08:30:00'));
+  assert.equal(tSql.trialCount, 3);
+  assert.equal(trialDurationLabel(tSql), 'Essai 7 jours');
+  assert.equal(dateFr('2026-12-01 08:30:00'), '01/12/2026');
+
+  // 2. Unix epoch seconds + nested trial object + 72h window
+  const startSec = Math.floor(Date.UTC(2026, 11, 10, 0, 0, 0) / 1000);
+  const expSec = startSec + 72 * 3600;
+  const tEpoch = normalizeCfTrial({
+    product_id: 'appforge-studio',
+    trial: {
+      installation_id: 'inst-xyz',
+      activated_at: startSec,
+      trial_expires_at: expSec,
+      status: 'active',
+    },
+  });
+  assert.equal(tEpoch.productId, 'APPFORGE-STUDIO');
+  assert.equal(tEpoch.installationHash, 'inst-xyz');
+  assert.equal(trialDurationLabel(tEpoch), 'Essai 72 h');
+
+  // 3. Only expires_at provided -> derives startedAt -168h
+  const tExpOnly = normalizeCfTrial({
+    app_id: 'demo-app',
+    expires_at: '2026-12-20T00:00:00Z',
+    status: 'expired',
+  });
+  assert.equal(tExpOnly.productId, 'DEMO-APP');
+  assert.equal(tExpOnly.startedAt, '2026-12-13T00:00:00.000Z');
+});
+
+test('computeFinanceSummary, financeMonthlySeries et validateBackupPayload (rétrocompatibilité)', () => {
+  const st = makeEmptyState();
+  st.invoices.push({
+    id: 'inv1', number: 'FAC-1', orderId: 'o1', clientId: 'c1', type: 'standard',
+    amount: 1000000, issuedAt: '2026-12-05', dueDate: '2026-12-25', status: 'émise',
+  });
+  st.payments.push({
+    id: 'pay1', number: 'PAY-1', invoiceId: 'inv1', amount: 700000, method: 'MVola',
+    reference: 'MV-1', proof: '', status: 'confirmé', createdDay: '2026-12-06', confirmedAt: '2026-12-06',
+  });
+  st.expenses.push(
+    {
+      id: 'exp1', number: 'CHG-1', title: 'Serveur Cloudflare & domaine', category: 'Hébergement & Cloud',
+      supplier: 'Cloudflare', amount: 250000, paidAmount: 250000, date: '2026-12-02', dueDate: '',
+      paymentMethod: 'Virement', status: 'payée', notes: '', createdDay: '2026-12-02',
+    },
+    {
+      id: 'exp2', number: 'CHG-2', title: 'Publicité Facebook', category: 'Marketing & Publicité',
+      supplier: 'Meta', amount: 150000, paidAmount: 50000, date: '2026-12-10', dueDate: '2026-12-30',
+      paymentMethod: 'MVola', status: 'partielle', notes: '', createdDay: '2026-12-10',
+    }
+  );
+  st.debts.push({
+    id: 'd1', number: 'DET-1', creditor: 'Associé Fondateur', kind: 'emprunt',
+    principal: 400000, paidAmount: 100000, date: '2026-12-01', dueDate: '2027-03-01',
+    status: 'en cours', paymentMethod: 'Espèces', notes: '', createdDay: '2026-12-01',
+  });
+  st.treasury.push({
+    id: 'tr1', number: 'TRS-1', kind: 'entrée', label: 'Apport fonds de roulement',
+    category: 'Apport', amount: 500000, date: '2026-12-01', account: 'Espèces',
+    reference: 'CAP-1', notes: '', createdDay: '2026-12-01',
+  });
+
+  const summary = computeFinanceSummary(st);
+  assert.equal(summary.caFactureNet, 1000000);
+  assert.equal(summary.chargesTotales, 400000);
+  assert.equal(summary.resultatExploitation, 600000);
+  assert.equal(summary.margeNettePct, 60);
+  assert.equal(summary.chargesPayees, 300000);
+  assert.equal(summary.chargesAPayer, 100000);
+  assert.equal(summary.dettesFinancieres, 300000);
+  assert.equal(summary.dettesTotales, 400000);
+  assert.equal(summary.creancesClients, 300000);
+  // Treasury: 700000 (client) + 500000 (apport) - 300000 (expenses) - 100000 (debt repaid) = 800000
+  assert.equal(summary.tresorerieTotale, 800000);
+  // Situation nette = 800000 + 300000 - 400000 = 700000
+  assert.equal(summary.situationNetteCourante, 700000);
+  assert.equal(summary.comptesTresorerie.find((a) => a.account === 'MVola')?.balance, 650000);
+  assert.equal(summary.comptesTresorerie.find((a) => a.account === 'Espèces')?.balance, 400000);
+  assert.equal(summary.comptesTresorerie.find((a) => a.account === 'Virement')?.balance, -250000);
+
+  const series = financeMonthlySeries(st, 3, new Date('2026-12-20T10:00:00Z'));
+  assert.equal(series.length, 3);
+  assert.equal(series[2].ca, 1000000);
+  assert.equal(series[2].charges, 400000);
+  assert.equal(series[2].resultat, 600000);
+
+  // Backward-compatible schema 2 backup without finance arrays -> initializes empty arrays cleanly
+  const legacyBackup = validateBackupPayload(JSON.stringify({
+    schema: 2,
+    clients: [], leads: [], products: [], quotes: [], orders: [],
+    invoices: [], credits: [], payments: [], projects: [], licenses: [],
+  }));
+  assert.deepEqual(legacyBackup.expenses, []);
+  assert.deepEqual(legacyBackup.debts, []);
+  assert.deepEqual(legacyBackup.treasury, []);
+
+  // Invalid negative expense should be rejected
+  assert.throws(() => validateBackupPayload(JSON.stringify({
+    schema: 2,
+    clients: [], leads: [], products: [], quotes: [], orders: [],
+    invoices: [], credits: [], payments: [], projects: [], licenses: [],
+    expenses: [{ id: 'e1', amount: -500 }],
+  })), DomainError);
+});
+
+async function runStoreTests() {
+  const mem = new Map<string, string>();
+  (globalThis as unknown as { localStorage: Storage }).localStorage = {
+    get length() {
+      return mem.size;
+    },
+    clear() {
+      mem.clear();
+    },
+    getItem(k: string) {
+      return mem.has(k) ? mem.get(k)! : null;
+    },
+    key(i: number) {
+      return Array.from(mem.keys())[i] ?? null;
+    },
+    removeItem(k: string) {
+      mem.delete(k);
+    },
+    setItem(k: string, v: string) {
+      mem.set(k, String(v));
+    },
+  };
+
+  const store = await import('../src/lib/store');
+  const admin = store.resolveActiveLocalMember();
+  await store.resetLocalWorkspaceData(admin);
+
+  // 1. Client & prospect sans numéro de téléphone
+  await store.createLead(admin, {
+    name: 'Jean',
+    company: 'Prospect Sans Tél',
+    email: '',
+    phone: '',
+    source: 'Direct',
+    need: 'App interne',
+    estimatedValue: 0,
+  });
+  assert.equal((await store.loadWorkspace(admin)).leads.length, 1);
+
+  const clientId = await store.createClient(admin, {
+    type: 'entreprise',
+    name: 'Client Sans Tél',
+    contact: 'Marie',
+    email: '',
+    phone: '',
+    nif: '',
+    stat: '',
+    address: '',
+  });
+  assert.ok(clientId);
+
+  // 2. Parcours direct Projet interne -> Application AppForge
+  const ws0 = await store.loadWorkspace(admin);
+  const projectId = await store.createProject(admin, ws0, {
+    name: 'App Logistique Interne',
+    personal: true,
+    notes: 'Créée sans devis ni commande',
+  });
+  const reg = await store.registerProjectAsProduct(admin, projectId, {
+    identifiant: 'LOGI-INT',
+    name: 'App Logistique Interne',
+    category: 'Produit Studio',
+    price: 0,
+    cloudEnabled: true,
+    workspaceEnabled: true,
+    collaborationEnabled: true,
+    maxUsers: 5,
+    maxDevices: 4,
+  });
+  assert.equal(reg.productCode, 'LOGI-INT');
+  assert.equal(reg.created, true);
+
+  const wsAfterReg = await store.loadWorkspace(admin);
+  const linkedProj = wsAfterReg.projects.find((p) => p.id === projectId);
+  assert.equal(linkedProj?.productId, reg.productId);
+  assert.equal(linkedProj?.productCode, 'LOGI-INT');
+  assert.ok(linkedProj?.history.some((h) => h.comment.includes('LOGI-INT')));
+
+  // 3. OWNER MASTER sans produit ni client ni référence paiement
+  const ownerLic = await store.createLicenseRecord(admin, wsAfterReg, {
+    type: 'owner',
+    licenseMode: 'owner_master',
+    maxDevices: 10,
+    paymentReference: '',
+  });
+  assert.ok(ownerLic.licenseKey);
+
+  // Révoquer puis supprimer définitivement avec trace d'audit
+  await store.updateLicenseRecord(
+    admin,
+    wsAfterReg,
+    ownerLic.id,
+    { status: 'révoquée', revokeReason: 'Test nettoyage base' },
+    'Révocation test'
+  );
+  await store.deleteLicenseRecord(admin, ownerLic.id);
+  const wsAfterDelLic = await store.loadWorkspace(admin);
+  assert.equal(wsAfterDelLic.licenses.length, 0);
+  const delAudit = wsAfterDelLic.audit.find(
+    (a) => a.entity === 'licences' && a.action === 'suppression définitive'
+  );
+  assert.ok(delAudit);
+  assert.ok(delAudit.label.includes('révoquée'));
+  assert.ok(delAudit.label.includes('Test nettoyage base'));
+
+  // 4. Suppression directe devis / commande / facture avec nettoyage des liens
+  const qId = await store.createQuote(admin, wsAfterDelLic, {
+    clientId,
+    lines: [{ productId: reg.productId, designation: 'App Logistique Interne', qty: 1, price: 500000, discount: 0 }],
+  });
+  await store.setQuoteStatus(admin, wsAfterDelLic, qId, 'envoyé');
+  await store.setQuoteStatus(admin, wsAfterDelLic, qId, 'accepté');
+  await store.createOrderFromQuote(admin, wsAfterDelLic, qId);
+  const wsWithOrder = await store.loadWorkspace(admin);
+  const orderId = wsWithOrder.orders[0].id;
+  await store.createInvoice(admin, wsWithOrder, {
+    orderId,
+    type: 'acompte',
+    amount: 200000,
+  });
+  const wsWithInv = await store.loadWorkspace(admin);
+  const invId = wsWithInv.invoices[0].id;
+  await store.createPayment(admin, wsWithInv, {
+    invoiceId: invId,
+    amount: 200000,
+    method: 'Virement',
+    reference: 'VIR-99',
+  });
+
+  await store.deleteInvoice(admin, invId);
+  const wsAfterInvDel = await store.loadWorkspace(admin);
+  assert.equal(wsAfterInvDel.invoices.length, 0);
+  assert.equal(wsAfterInvDel.payments.length, 0);
+
+  await store.deleteOrder(admin, orderId);
+  await store.deleteQuote(admin, qId);
+  const wsFinal = await store.loadWorkspace(admin);
+  assert.equal(wsFinal.orders.length, 0);
+  assert.equal(wsFinal.quotes.length, 0);
+  assert.equal(computeKpis(wsFinal).ca, 0);
+
+  // 5. Finance CRUD : Charges liées à une application, Dettes & Trésorerie
+  const expId = await store.createExpense(admin, {
+    title: 'Serveur Production',
+    category: 'Hébergement & Cloud',
+    supplier: 'Cloudflare',
+    amount: 120000,
+    paidAmount: 20000,
+    paymentMethod: 'MVola',
+    productId: reg.productId,
+  });
+  await store.payExpense(admin, expId, 100000, 'MVola');
+  const adExpId = await store.createExpense(admin, {
+    title: 'Campagne Meta Ads',
+    category: 'Marketing & Acquisition',
+    supplier: 'Meta Platforms',
+    amount: 80000,
+    paidAmount: 80000,
+    paymentMethod: 'MVola',
+  });
+  await store.updateExpense(admin, adExpId, { productId: reg.productId });
+
+  const debtId = await store.createDebt(admin, {
+    creditor: 'Fournisseur Matériel',
+    kind: 'fournisseur',
+    principal: 300000,
+    paidAmount: 50000,
+    paymentMethod: 'Espèces',
+  });
+  await store.payDebt(admin, debtId, 50000, 'Espèces');
+  const trId = await store.createTreasuryMovement(admin, {
+    kind: 'entrée',
+    label: 'Fond de caisse initial',
+    amount: 500000,
+    account: 'Espèces',
+  });
+
+  const wsFin = await store.loadWorkspace(admin);
+  assert.equal(wsFin.expenses.length, 2);
+  assert.equal(wsFin.expenses[0].status, 'payée');
+  assert.equal(wsFin.expenses.find((e) => e.id === adExpId)?.productId, reg.productId);
+  assert.equal(wsFin.debts.length, 1);
+  assert.equal(wsFin.debts[0].paidAmount, 100000);
+  assert.equal(wsFin.treasury.length, 1);
+  const finKpi = computeFinanceSummary(wsFin);
+  assert.equal(finKpi.chargesTotales, 200000);
+  assert.equal(finKpi.dettesFinancieres, 200000);
+  assert.equal(finKpi.tresorerieTotale, 200000); // 500000 - 120000 - 80000 - 100000
+  const appRow = finKpi.chargesParApplication.find((r) => r.productId === reg.productId);
+  assert.ok(appRow);
+  assert.equal(appRow.productCode, 'LOGI-INT');
+  assert.equal(appRow.charges, 200000);
+  assert.equal(appRow.expenseCount, 2);
+  assert.equal(appRow.margeNette, -200000);
+
+  const backupChecked = validateBackupPayload(
+    JSON.stringify({
+      ...makeEmptyState(),
+      schema: 2,
+      expenses: wsFin.expenses,
+    })
+  );
+  assert.equal(backupChecked.expenses.length, 2);
+  assert.equal(backupChecked.expenses[0].productId, reg.productId);
+
+  await store.deleteTreasuryMovement(admin, trId);
+  await store.deleteDebt(admin, debtId);
+  await store.deleteExpense(admin, expId);
+  await store.deleteExpense(admin, adExpId);
+  const wsFinClean = await store.loadWorkspace(admin);
+  assert.equal(wsFinClean.expenses.length, 0);
+  assert.equal(wsFinClean.debts.length, 0);
+  assert.equal(wsFinClean.treasury.length, 0);
+
+  // 6. Affectation multi-apps (Pub 1 App + Cloudflare Toutes apps + Multi-apps) & exemples [Démo] effaçables
+  const appBId = await store.createProduct(admin, wsFinClean, {
+    identifiant: 'APP-USER-B',
+    name: 'Mon App Perso B',
+    type: 'standard',
+    category: 'Finance',
+    price: 300000,
+    cloudEnabled: true,
+    workspaceEnabled: true,
+    collaborationEnabled: false,
+    maxUsers: 1,
+    maxDevices: 3,
+    status: 'actif',
+  });
+  const wsWithTwoApps = await store.loadWorkspace(admin);
+  const prodIds = wsWithTwoApps.products.map((p) => p.id);
+  assert.equal(prodIds.length, 2);
+
+  const directAdId = await store.createExpense(admin, {
+    title: 'Pub Google App B',
+    category: 'Marketing & Acquisition',
+    amount: 50000,
+    paidAmount: 50000,
+    allocationScope: 'single',
+    productId: appBId,
+  });
+  const cfAllId = await store.createExpense(admin, {
+    title: 'Cloudflare Workers & D1 global',
+    category: 'Infrastructure & Cloud',
+    amount: 100000,
+    paidAmount: 100000,
+    allocationScope: 'all',
+  });
+  const selectedId = await store.createExpense(admin, {
+    title: 'Pack API SMS partagé',
+    category: 'Outils SaaS & Licences',
+    amount: 40000,
+    paidAmount: 40000,
+    allocationScope: 'selected',
+    productIds: [reg.productId, appBId],
+  });
+
+  const wsMulti = await store.loadWorkspace(admin);
+  const cfRec = wsMulti.expenses.find((e) => e.id === cfAllId)!;
+  const cfResolved = resolveExpenseAppTargets(cfRec, wsMulti.products);
+  assert.equal(cfResolved.scope, 'all');
+  assert.equal(cfResolved.productIds.length, 2);
+
+  const multiSummary = computeFinanceSummary(wsMulti);
+  assert.equal(multiSummary.chargesTotales, 190000);
+  assert.equal(multiSummary.sharedAllAppsCharges, 100000);
+  assert.equal(multiSummary.sharedAllAppsCount, 1);
+
+  const rowA = multiSummary.chargesParApplication.find((r) => r.productId === reg.productId)!;
+  const rowB = multiSummary.chargesParApplication.find((r) => r.productId === appBId)!;
+  assert.equal(rowA.chargesDirectes, 0);
+  assert.equal(rowA.chargesPartagees, 70000); // 50k (Cloudflare/2) + 20k (SMS/2)
+  assert.equal(rowA.charges, 70000);
+  assert.equal(rowB.chargesDirectes, 50000); // Pub Google dédiée
+  assert.equal(rowB.chargesPartagees, 70000);
+  assert.equal(rowB.charges, 120000);
+
+  // Backup round-trip preserves allocationScope and productIds
+  const multiBackup = validateBackupPayload(
+    JSON.stringify({
+      ...makeEmptyState(),
+      schema: 2,
+      expenses: wsMulti.expenses,
+    })
+  );
+  assert.equal(multiBackup.expenses.find((e) => e.id === cfAllId)?.allocationScope, 'all');
+  assert.deepEqual(multiBackup.expenses.find((e) => e.id === selectedId)?.productIds, [reg.productId, appBId]);
+
+  // Seed [Démo] alongside user data, then clear ONLY [Démo] records
+  await store.seedDemoWorkspace(admin, wsMulti);
+  const wsWithDemo = await store.loadWorkspace(admin);
+  const demoCount = countDemoRecords(wsWithDemo);
+  assert.ok(demoCount >= 8, `Attendu >= 8 éléments [Démo], reçu ${demoCount}`);
+  assert.ok(
+    wsWithDemo.expenses.some((e) => e.id === 'demo-exp-cf-all' && e.number === 'CHG-DEMO-02' && e.allocationScope === 'all')
+  );
+
+  await store.clearDemoWorkspace(admin);
+  const wsAfterClearDemo = await store.loadWorkspace(admin);
+  assert.equal(countDemoRecords(wsAfterClearDemo), 0);
+  // User-created non-demo products and expenses MUST survive!
+  assert.ok(wsAfterClearDemo.products.some((p) => p.id === reg.productId));
+  assert.ok(wsAfterClearDemo.products.some((p) => p.id === appBId));
+  assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === directAdId));
+  assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === cfAllId));
+  assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === selectedId));
+
+  passed += 1;
+  console.log('PASS: store CRUD, suppression directe, audit révocation, affectation multi-apps Cloudflare/Pub & démo effaçable');
+}
+
+runStoreTests()
+  .then(() => {
+    console.log(`\n${passed} tests V3 réussis.`);
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

@@ -18,6 +18,7 @@ export type ResourceKey =
   | 'licences'
   | 'operations'
   | 'reporting'
+  | 'finance'
   | 'admin'
   | 'journal'
   | 'guide';
@@ -34,6 +35,7 @@ export type RouteId =
   | 'licences'
   | 'operations'
   | 'reporting'
+  | 'finance'
   | 'admin'
   | 'journal'
   | 'guide';
@@ -177,6 +179,7 @@ export interface ProductRecord {
   name: string;
   type: ProductType;
   category: string;
+  icon?: string;
   price: number;
   licenseType: string;
   duration: string;
@@ -289,6 +292,8 @@ export interface ProjectRecord {
   personal: boolean;
   clientId?: string;
   orderId?: string;
+  productId?: string;
+  productCode?: string;
   stage: ProjectStage;
   deadline: string;
   assignee?: string;
@@ -434,6 +439,60 @@ export interface BlueprintRecord {
   createdDay: string;
 }
 
+export type ExpenseStatus = 'payée' | 'à payer' | 'partielle';
+export type ExpenseAllocationScope = 'none' | 'single' | 'selected' | 'all';
+export type DebtKind = 'fournisseur' | 'emprunt' | 'fiscal_social' | 'autre';
+export type DebtStatus = 'en cours' | 'soldée' | 'en retard';
+
+export interface ExpenseRecord {
+  id: string;
+  number: string;
+  title: string;
+  category: string;
+  supplier: string;
+  amount: number;
+  paidAmount: number;
+  date: string;
+  dueDate: string;
+  paymentMethod: string;
+  status: ExpenseStatus;
+  allocationScope?: ExpenseAllocationScope;
+  productId?: string;
+  productIds?: string[];
+  projectId?: string;
+  notes: string;
+  createdDay: string;
+}
+
+export interface DebtRecord {
+  id: string;
+  number: string;
+  creditor: string;
+  kind: DebtKind;
+  principal: number;
+  paidAmount: number;
+  date: string;
+  dueDate: string;
+  status: DebtStatus;
+  paymentMethod: string;
+  notes: string;
+  createdDay: string;
+}
+
+export interface TreasuryMovement {
+  id: string;
+  number: string;
+  kind: 'entrée' | 'sortie';
+  label: string;
+  category: string;
+  amount: number;
+  date: string;
+  account: string;
+  reference: string;
+  notes: string;
+  createdDay: string;
+}
+
 export interface WorkspaceState {
   config: CompanyConfig;
   members: MemberRecord[];
@@ -451,6 +510,9 @@ export interface WorkspaceState {
   licenses: LicenseRecord[];
   operations: OperationRecord[];
   blueprints: BlueprintRecord[];
+  expenses: ExpenseRecord[];
+  debts: DebtRecord[];
+  treasury: TreasuryMovement[];
   audit: AuditRecord[];
 }
 
@@ -541,6 +603,7 @@ export interface CfTrial {
   startedAt?: string;
   expiresAt?: string;
   status?: string;
+  trialCount?: number;
   [k: string]: unknown;
 }
 

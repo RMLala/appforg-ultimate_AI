@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
-  BarChart3,
-  BookOpen,
   Boxes,
   FolderKanban,
   HardDrive,
@@ -14,14 +12,13 @@ import {
   Palette,
   ReceiptText,
   RefreshCw,
-  ScrollText,
   Search,
   Settings,
   ShieldCheck,
   Sparkles,
   Sun,
   Users,
-  Wrench,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -55,15 +52,19 @@ import {
   saveLocalBrowserBackup,
 } from './lib/backup';
 import { auth, googleProvider } from './lib/firebase';
+import { registerAppInCloudflareAdmin } from './lib/cloudflare';
 import type { SharePayload } from './lib/share';
 import {
   addInvite,
   advanceProject,
+  clearDemoWorkspace,
   confirmPayment,
   convertLead,
   createBlueprint,
   createClient,
   createCredit,
+  createDebt,
+  createExpense,
   createInvoice,
   createLead,
   createLicenseRecord,
@@ -73,13 +74,24 @@ import {
   createProduct,
   createProject,
   createQuote,
+  createTreasuryMovement,
   deleteBlueprint,
+  deleteDebt,
+  deleteExpense,
+  deleteInvoice,
   deleteLicenseRecord,
+  deleteOrder,
+  deleteQuote,
+  deleteTreasuryMovement,
   duplicateQuote,
   importBackupToWorkspace,
   loadUserAppearance,
   loadWorkspace,
   moveLead,
+  payDebt,
+  payExpense,
+  recordLicenseAuditEvent,
+  registerProjectAsProduct,
   rejectPayment,
   removeInvite,
   resetLocalWorkspaceData,
@@ -95,6 +107,7 @@ import {
   updateBlueprint,
   updateClient,
   updateDraftQuote,
+  updateExpense,
   updateLicenseRecord,
   updateMemberRole,
   updateOperation,
@@ -102,8 +115,10 @@ import {
   updateProject,
 } from './lib/store';
 import type {
+  CfApp,
   CfSession,
   CompanyConfig,
+  ExpenseAllocationScope,
   MemberRecord,
   QuoteRecord,
   ResourceKey,
@@ -117,30 +132,29 @@ import { AdminView } from './components/AdminView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { AppearanceModal } from './components/AppearancePanel';
 import { AppLockScreen } from './components/AppLockScreen';
-import { AuditView } from './components/AuditView';
-import { BlueprintView } from './components/BlueprintView';
 import { CatalogueView } from './components/CatalogueView';
 import { CommandPalette } from './components/CommandPalette';
 import { CrmView } from './components/CrmView';
 import { DashboardView } from './components/DashboardView';
-import { GuideView } from './components/GuideView';
+import { FinanceView } from './components/FinanceView';
 import { LicensesView } from './components/LicensesView';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { OperationsView } from './components/OperationsView';
 import { PrintModal, type PrintPayload } from './components/PrintModal';
-import { ProjectsView } from './components/ProjectsView';
+import { ProductionHubView } from './components/ProductionHubView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { QuoteModal } from './components/QuoteModal';
-import { ReportingView } from './components/ReportingView';
 import { SalesView } from './components/SalesView';
 import { ShareModal } from './components/ShareModal';
-import { AppErrorBoundary, Button, SkeletonRows, ToastContainer, type ToastMessage } from './components/ui';
+import { AppErrorBoundary, Button, ToastContainer, type ToastMessage } from './components/ui';
 
 interface NavItem {
   id: RouteId;
   label: string;
+  shortLabel: string;
   category: string;
   res: ResourceKey;
+  resources: ResourceKey[];
+  matchRoutes?: RouteId[];
   icon: React.ComponentType<{ className?: string }>;
 }
 
@@ -148,38 +162,121 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
   {
     category: 'Pilotage',
     items: [
-      { id: 'dashboard', label: 'Vue d’ensemble', category: 'Pilotage', res: 'dashboard', icon: LayoutDashboard },
-      { id: 'reporting', label: 'Statistiques & BI', category: 'Pilotage', res: 'reporting', icon: BarChart3 },
+      {
+        id: 'dashboard',
+        label: 'Tableau de bord',
+        shortLabel: 'Tableau',
+        category: 'Pilotage',
+        res: 'dashboard',
+        resources: ['dashboard'],
+        icon: LayoutDashboard,
+      },
+      {
+        id: 'finance',
+        label: 'Finance',
+        shortLabel: 'Finance',
+        category: 'Pilotage',
+        res: 'finance',
+        resources: ['finance', 'reporting'],
+        matchRoutes: ['finance', 'reporting'],
+        icon: Wallet,
+      },
     ],
   },
   {
-    category: 'Commerce & Offres',
+    category: 'Activité Studio',
     items: [
-      { id: 'crm', label: 'Clients & Prospects', category: 'Commerce & Offres', res: 'crm', icon: Users },
-      { id: 'conception', label: 'Studio de conception', category: 'Commerce & Offres', res: 'conception', icon: Sparkles },
-      { id: 'catalogue', label: 'Catalogue Produits', category: 'Commerce & Offres', res: 'catalogue', icon: Boxes },
-      { id: 'ventes', label: 'Devis & Facturation', category: 'Commerce & Offres', res: 'ventes', icon: ReceiptText },
+      {
+        id: 'crm',
+        label: 'Clients',
+        shortLabel: 'Clients',
+        category: 'Activité Studio',
+        res: 'crm',
+        resources: ['crm'],
+        icon: Users,
+      },
+      {
+        id: 'projets',
+        label: 'Studio Projets',
+        shortLabel: 'Studio',
+        category: 'Activité Studio',
+        res: 'projets',
+        resources: ['conception', 'projets', 'operations'],
+        matchRoutes: ['conception', 'projets', 'operations'],
+        icon: FolderKanban,
+      },
+      {
+        id: 'catalogue',
+        label: 'Applications',
+        shortLabel: 'Apps',
+        category: 'Activité Studio',
+        res: 'catalogue',
+        resources: ['catalogue'],
+        icon: Boxes,
+      },
+      {
+        id: 'ventes',
+        label: 'Facturation',
+        shortLabel: 'Factures',
+        category: 'Activité Studio',
+        res: 'ventes',
+        resources: ['ventes', 'paiements'],
+        icon: ReceiptText,
+      },
+      {
+        id: 'licences',
+        label: 'Licences Cloud',
+        shortLabel: 'Licences',
+        category: 'Activité Studio',
+        res: 'licences',
+        resources: ['licences'],
+        icon: KeyRound,
+      },
     ],
   },
   {
-    category: 'Livraison & Licences',
+    category: 'Système',
     items: [
-      { id: 'projets', label: 'Projets sur mesure', category: 'Livraison & Licences', res: 'projets', icon: FolderKanban },
-      { id: 'licences', label: 'Licences & Cloud V3', category: 'Livraison & Licences', res: 'licences', icon: KeyRound },
-      { id: 'operations', label: 'Livraisons & Support', category: 'Livraison & Licences', res: 'operations', icon: Wrench },
-    ],
-  },
-  {
-    category: 'Gouvernance',
-    items: [
-      { id: 'admin', label: 'Paramètres & Sauvegardes', category: 'Gouvernance', res: 'admin', icon: Settings },
-      { id: 'journal', label: 'Journal d’audit', category: 'Gouvernance', res: 'journal', icon: ScrollText },
-      { id: 'guide', label: 'Guide utilisateur', category: 'Gouvernance', res: 'guide', icon: BookOpen },
+      {
+        id: 'admin',
+        label: 'Paramètres',
+        shortLabel: 'Réglages',
+        category: 'Système',
+        res: 'admin',
+        resources: ['admin', 'journal', 'guide'],
+        matchRoutes: ['admin', 'journal', 'guide'],
+        icon: Settings,
+      },
     ],
   },
 ];
 
 const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+const ROUTE_RESOURCE_MAP: Record<RouteId, ResourceKey> = {
+  dashboard: 'dashboard',
+  finance: 'finance',
+  reporting: 'reporting',
+  crm: 'crm',
+  conception: 'conception',
+  catalogue: 'catalogue',
+  ventes: 'ventes',
+  projets: 'projets',
+  licences: 'licences',
+  operations: 'operations',
+  admin: 'admin',
+  journal: 'journal',
+  guide: 'guide',
+};
+
+function canAccessRoute(role: Role, r: RouteId): boolean {
+  const res = ROUTE_RESOURCE_MAP[r];
+  return Boolean(res && can(role, res, 'r'));
+}
+
+function canViewNavItem(role: Role, item: NavItem): boolean {
+  return item.resources.some((res) => can(role, res, 'r'));
+}
 
 const EMPTY_STATE: WorkspaceState = {
   config: defaultCompanyConfig(),
@@ -198,6 +295,9 @@ const EMPTY_STATE: WorkspaceState = {
   licenses: [],
   operations: [],
   blueprints: [],
+  expenses: [],
+  debts: [],
+  treasury: [],
   audit: [],
 };
 
@@ -230,7 +330,11 @@ export default function App() {
   const [member, setMember] = useState<MemberRecord>(() => resolveActiveLocalMember());
   const [state, setState] = useState<WorkspaceState>(EMPTY_STATE);
   const [loadingData, setLoadingData] = useState(false);
-  const [route, setRoute] = useState<RouteId>('dashboard');
+  const [route, setRoute] = useState<RouteId>(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const param = new URLSearchParams(window.location.search).get('section') as RouteId | null;
+    return param && param in ROUTE_RESOURCE_MAP ? param : 'dashboard';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // AppForge V3 Cloudflare Admin credentials live STRICTLY in React memory (never persisted in plaintext!)
@@ -241,6 +345,11 @@ export default function App() {
     installationId: '',
     workerUrl: DEFAULT_WORKER_URL,
   });
+  const [cfApps, setCfApps] = useState<CfApp[]>([]);
+  const workerConnected = Boolean(
+    (cfSession.mode === 'bearer' && cfSession.bearerToken.trim()) ||
+      (cfSession.mode === 'owner_master' && cfSession.ownerToken.trim())
+  );
 
   // Global modals
   const [quoteModal, setQuoteModal] = useState<{
@@ -256,6 +365,12 @@ export default function App() {
   });
   const [blueprintPreset, setBlueprintPreset] = useState<{ leadId?: string; clientId?: string }>({});
   const [licensePrefill, setLicensePrefill] = useState<{ productId?: string; clientId?: string; nonce: number } | null>(null);
+  const [expensePrefill, setExpensePrefill] = useState<{
+    productId?: string;
+    allocationScope?: ExpenseAllocationScope;
+    category?: string;
+    nonce: number;
+  } | null>(null);
   const [appLockMeta, setAppLockMeta] = useState<AppLockMeta>(() => getAppLockMeta());
   const [appLocked, setAppLocked] = useState<boolean>(() => {
     const m = getAppLockMeta();
@@ -378,7 +493,15 @@ export default function App() {
         setState(next);
         if (
           getAutoBackupEnabled() &&
-          next.clients.length + next.products.length + next.quotes.length + next.licenses.length + next.blueprints.length > 0
+          next.clients.length +
+            next.products.length +
+            next.quotes.length +
+            next.licenses.length +
+            next.blueprints.length +
+            (next.expenses?.length || 0) +
+            (next.debts?.length || 0) +
+            (next.treasury?.length || 0) >
+            0
         ) {
           saveLocalBrowserBackup(next);
         }
@@ -426,11 +549,8 @@ export default function App() {
     if (!activation?.active) return;
     const resolved = resolveActiveLocalMember();
     setMember(resolved);
-    const firstPermitted = NAV_ITEMS.find((n) => can(resolved.role, n.res, 'r'))?.id || 'dashboard';
-    setRoute((curr) => {
-      const currItem = NAV_ITEMS.find((n) => n.id === curr);
-      return currItem && can(resolved.role, currItem.res, 'r') ? curr : firstPermitted;
-    });
+    const firstPermitted = NAV_ITEMS.find((n) => canViewNavItem(resolved.role, n))?.id || 'dashboard';
+    setRoute((curr) => (canAccessRoute(resolved.role, curr) ? curr : firstPermitted));
     void refresh(resolved);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activation?.active, activation?.installationId]);
@@ -440,11 +560,8 @@ export default function App() {
       try {
         const nextMember = setActiveLocalMemberUid(memberUid);
         setMember(nextMember);
-        const firstPermitted = NAV_ITEMS.find((n) => can(nextMember.role, n.res, 'r'))?.id || 'dashboard';
-        setRoute((curr) => {
-          const currItem = NAV_ITEMS.find((n) => n.id === curr);
-          return currItem && can(nextMember.role, currItem.res, 'r') ? curr : firstPermitted;
-        });
+        const firstPermitted = NAV_ITEMS.find((n) => canViewNavItem(nextMember.role, n))?.id || 'dashboard';
+        setRoute((curr) => (canAccessRoute(nextMember.role, curr) ? curr : firstPermitted));
         await refresh(nextMember);
         notify(`Profil opérateur actif : ${nextMember.name} (${nextMember.role}).`, 'info');
       } catch (err) {
@@ -469,28 +586,92 @@ export default function App() {
     [notify, refresh]
   );
 
+  const handleRegisterAppOnD1 = useCallback(
+    async (payload: {
+      identifiant: string;
+      name: string;
+      description?: string;
+      cloudEnabled: boolean;
+      workspaceEnabled: boolean;
+      collaborationEnabled: boolean;
+      maxUsers: number;
+      maxDevices: number;
+    }): Promise<boolean> => {
+      try {
+        const res = await registerAppInCloudflareAdmin(cfSession, {
+          productId: payload.identifiant,
+          name: payload.name,
+          description: payload.description,
+          cloudEnabled: payload.cloudEnabled,
+          workspaceEnabled: payload.workspaceEnabled,
+          collaborationEnabled: payload.collaborationEnabled,
+          maxUsers: payload.maxUsers,
+          maxDevices: payload.maxDevices,
+        });
+        setCfApps((prev) => {
+          const rest = prev.filter((a) => a.productId.toUpperCase() !== res.productId.toUpperCase());
+          return [
+            ...rest,
+            {
+              productId: res.productId,
+              name: payload.name,
+              description: payload.description,
+              status: 'active',
+              policy: res.policy,
+            },
+          ];
+        });
+        notify(
+          res.alreadyExisted
+            ? `Application ${res.productId} déjà présente sur D1 — politique V3 mise à jour.`
+            : `Application ${res.productId} créée et enregistrée sur AppForge Admin D1.`,
+          'ok'
+        );
+        return true;
+      } catch (err) {
+        notify(friendlyErrorMessage(err), 'err');
+        return false;
+      }
+    },
+    [cfSession, notify]
+  );
+
   const visibleGroups = useMemo(
     () =>
       NAV_GROUPS.map((g) => ({
         category: g.category,
-        items: g.items.filter((n) => can(member.role, n.res, 'r')),
+        items: g.items.filter((n) => canViewNavItem(member.role, n)),
       })).filter((g) => g.items.length > 0),
     [member.role]
   );
   const visibleNav = useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
-  const currentNav = visibleNav.find((n) => n.id === route) || visibleNav[0];
+  const currentNav =
+    visibleNav.find((n) => n.id === route || n.matchRoutes?.includes(route)) || visibleNav[0];
   const mobileQuickNav = visibleNav.slice(0, 4);
 
-  // V3.1 Launch Verification Splash
+  // V3.1 Launch Verification Splash (Logo + Version, sans skeleton)
   if (!activationChecked) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
-        <div className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
-          <div className="mb-4 flex items-center justify-between">
-            <div className="text-sm font-semibold">Vérification licence AppForge V3.1…</div>
-            <span className="rounded bg-blue-950 px-1.5 py-0.5 font-mono text-[10px] text-blue-300">{APP_VERSION}</span>
+      <div className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-950 p-4 sm:p-6 text-slate-100">
+        <div className="flex w-full max-w-xs flex-col items-center rounded-2xl border border-slate-800 bg-slate-900/95 px-6 py-8 text-center shadow-2xl">
+          <div className="mb-4 flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl bg-slate-950 p-1.5 ring-1 ring-blue-500/40 shadow-lg shadow-blue-950/50">
+            <img
+              src="/pwa-192x192.png"
+              alt="AppForge Studio"
+              className="h-full w-full rounded-xl object-cover"
+            />
           </div>
-          <SkeletonRows rows={3} />
+          <div className="text-base font-bold tracking-tight text-white">AppForge Studio</div>
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-400">
+            <span>Business Ultimate · V3.1</span>
+            <span className="rounded bg-blue-950 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-300">
+              {APP_VERSION}
+            </span>
+          </div>
+          <div className="mt-5 flex items-center gap-2 text-xs text-slate-300">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-400 motion-reduce:animate-none" />
+            <span>Initialisation et vérification licence…</span>
+          </div>
         </div>
       </div>
     );
@@ -541,9 +722,9 @@ export default function App() {
 
   return (
     <AppErrorBoundary>
-      <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <div className="flex min-h-dvh w-full overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-[260px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
+        <aside className="sticky top-0 hidden h-dvh w-[248px] xl:w-[264px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-slate-900">
           <div className="flex h-16 items-center gap-2.5 border-b border-slate-200 px-5 dark:border-slate-800">
             <img
               src="/pwa-192x192.png"
@@ -632,7 +813,7 @@ export default function App() {
               )}
               <button
                 type="button"
-                title="Personnaliser thème & police"
+                title="Personnaliser thème et police"
                 onClick={() => setAppearanceOpen(true)}
                 aria-label="Personnaliser thème et police"
                 className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -656,9 +837,14 @@ export default function App() {
         {mobileMenuOpen && (
           <div className="fixed inset-0 z-50 flex lg:hidden">
             <div className="fixed inset-0 bg-slate-950/60" onClick={() => setMobileMenuOpen(false)} />
-            <div className="relative z-10 flex w-72 max-w-[82vw] flex-col bg-white dark:bg-slate-900">
-              <div className="flex h-14 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
-                <div className="flex items-center gap-2 min-w-0">
+            <div className="pt-safe pb-safe relative z-10 flex h-dvh w-72 max-w-[85vw] flex-col bg-white shadow-2xl dark:bg-slate-900">
+              <div className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+                <div className="flex min-w-0 items-center gap-2">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="AppForge Studio"
+                    className="h-7 w-7 shrink-0 rounded-lg object-cover ring-1 ring-slate-200 dark:ring-slate-700"
+                  />
                   <span className="truncate text-sm font-semibold">
                     {state.config.name || 'AppForge Studio Business Ultimate'}
                   </span>
@@ -708,16 +894,28 @@ export default function App() {
                   <div className="text-xs font-medium">{member.name}</div>
                   <div className="text-[11px] text-slate-500">{member.role} · Stockage local</div>
                 </div>
+                <PWAInstallButton fullWidth />
                 <div className="flex gap-2">
                   <Button size="sm" variant="secondary" className="flex-1" onClick={() => setForceActivationModal(true)}>
                     <KeyRound className="h-3.5 w-3.5" /> Licence
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => setAppearanceOpen(true)}>
+                  {appLockMeta.enabled && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label="Verrouiller l’application"
+                      onClick={handleLockAppNow}
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
+                  <Button size="sm" variant="secondary" aria-label="Apparence" onClick={() => setAppearanceOpen(true)}>
                     <Palette className="h-3.5 w-3.5" />
                   </Button>
                   <Button
                     size="sm"
                     variant="secondary"
+                    aria-label="Basculer le thème"
                     onClick={() => handleAppearanceChange({ ...appearance, themeMode: dark ? 'light' : 'dark' })}
                   >
                     {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -732,7 +930,7 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <OfflineIndicator />
 
-          <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur lg:h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+          <header className="pt-safe sticky top-0 z-30 flex min-h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur lg:min-h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
@@ -768,6 +966,7 @@ export default function App() {
                 <Button
                   size="sm"
                   variant="secondary"
+                  className="hidden sm:inline-flex"
                   title="Sauvegarder localement et exporter vers Download/backup"
                   onClick={async () => {
                     try {
@@ -814,17 +1013,38 @@ export default function App() {
             </div>
           </header>
 
-          <main className="flex-1 overflow-x-hidden p-4 pb-24 lg:p-6 lg:pb-8">
-            <div className="mx-auto max-w-[1440px]">
-              {loadingData && !state.clients.length && !state.products.length ? (
-                <div className="rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-                  <SkeletonRows rows={6} />
+          <main className="pb-mobile-nav flex-1 overflow-x-clip px-3 py-3 sm:px-4 sm:py-4 lg:p-6">
+            <div className="mx-auto w-full max-w-[1440px]">
+              {loadingData && !state.clients.length && !state.products.length && !state.expenses.length ? (
+                <div className="flex min-h-[42vh] flex-col items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <img
+                    src="/pwa-192x192.png"
+                    alt="AppForge Studio"
+                    className="h-14 w-14 rounded-2xl object-cover ring-1 ring-slate-200 dark:ring-slate-700"
+                  />
+                  <div className="mt-3 flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-blue-600 dark:text-blue-400 motion-reduce:animate-none" />
+                    <span>Chargement de votre espace de travail…</span>
+                  </div>
                 </div>
               ) : currentNav?.id === 'dashboard' ? (
                 <DashboardView
                   state={state}
                   member={member}
                   onNavigate={navigate}
+                  onQuickQuote={() => setQuoteModal({ open: true, editing: null })}
+                  onQuickExpense={() => {
+                    setExpensePrefill({ nonce: Date.now() });
+                    setRoute('finance');
+                  }}
+                  onSeedDemo={async () => {
+                    await runAction(() => seedDemoWorkspace(member, state), 'Exemples [Démo] chargés.');
+                  }}
+                  onClearDemo={async () => {
+                    await runAction(async () => {
+                      await clearDemoWorkspace(member);
+                    }, 'Données [Démo] effacées.');
+                  }}
                 />
               ) : currentNav?.id === 'crm' ? (
                 <CrmView
@@ -854,10 +1074,11 @@ export default function App() {
                   }}
                   onShareClient={(client) => setSharePayload({ kind: 'client', item: client })}
                 />
-              ) : currentNav?.id === 'conception' ? (
-                <BlueprintView
+              ) : currentNav?.id === 'projets' ? (
+                <ProductionHubView
                   state={state}
                   member={member}
+                  initialTab={route === 'conception' || route === 'operations' ? route : 'projets'}
                   aiUser={aiUser}
                   aiAuthBusy={aiAuthBusy}
                   onSignInAi={handleSignInAi}
@@ -895,11 +1116,22 @@ export default function App() {
                       fromBlueprintId: blueprintId,
                     });
                   }}
-                  onCreateProjectFromBlueprint={async ({ id, name, clientId, notes }) => {
+                  onCreateProjectFromBlueprint={async ({ id, name, personal, clientId, notes }) => {
                     try {
-                      const newProjectId = await createProject(member, state, { name, personal: false, clientId, notes });
+                      const isPersonal = Boolean(personal);
+                      const newProjectId = await createProject(member, state, {
+                        name,
+                        personal: isPersonal,
+                        clientId: isPersonal ? undefined : clientId,
+                        notes,
+                      });
                       await updateBlueprint(member, id, { status: 'en projet', projectId: newProjectId });
-                      notify('Projet Circuit B créé depuis la conception.', 'ok');
+                      notify(
+                        isPersonal
+                          ? 'Projet interne R&D créé depuis la conception.'
+                          : 'Projet Circuit B créé depuis la conception.',
+                        'ok'
+                      );
                       await refresh();
                       return newProjectId;
                     } catch (err) {
@@ -938,12 +1170,70 @@ export default function App() {
                     setAiInitialPrompt(prompt);
                     setAiDrawerOpen(true);
                   }}
+                  workerConnected={workerConnected}
+                  onCreateProject={(d) =>
+                    runAction(async () => {
+                      await createProject(member, state, d);
+                    }, 'Projet créé.')
+                  }
+                  onUpdateProject={(id, patch) => runAction(() => updateProject(member, state, id, patch), 'Projet mis à jour.')}
+                  onAdvanceProject={(id, comment) => runAction(() => advanceProject(member, state, id, comment), 'Étape avancée.')}
+                  onRegisterProjectProduct={async (projectId, data) => {
+                    try {
+                      const res = await registerProjectAsProduct(member, projectId, {
+                        identifiant: data.identifiant,
+                        name: data.name,
+                        category: data.category,
+                        price: data.price,
+                        licenseType: data.licenseType,
+                        currentVersion: data.currentVersion,
+                        cloudEnabled: data.cloudEnabled,
+                        workspaceEnabled: data.workspaceEnabled,
+                        collaborationEnabled: data.collaborationEnabled,
+                        maxUsers: data.maxUsers,
+                        maxDevices: data.maxDevices,
+                        description: data.description,
+                        status: data.status,
+                      });
+                      await refresh();
+                      notify(
+                        res.created
+                          ? `Application ${res.productCode} créée dans le Catalogue AppForge.`
+                          : `Application ${res.productCode} mise à jour dans le Catalogue AppForge.`,
+                        'ok'
+                      );
+                      if (data.syncToD1 && workerConnected) {
+                        await handleRegisterAppOnD1({
+                          identifiant: res.productCode,
+                          name: data.name,
+                          description: data.description,
+                          cloudEnabled: data.cloudEnabled,
+                          workspaceEnabled: data.workspaceEnabled,
+                          collaborationEnabled: data.collaborationEnabled,
+                          maxUsers: Number(data.maxUsers) || 1,
+                          maxDevices: Number(data.maxDevices) || 3,
+                        });
+                      }
+                      return { productId: res.productId, productCode: res.productCode };
+                    } catch (err) {
+                      notify(friendlyErrorMessage(err), 'err');
+                      return null;
+                    }
+                  }}
+                  onEmitLicenseForProduct={(productId) => {
+                    setLicensePrefill({ productId, nonce: Date.now() });
+                    setRoute('licences');
+                  }}
+                  onCreateOperation={(d) => runAction(() => createOperation(member, d), 'Élément créé.')}
+                  onUpdateOperation={(id, patch) => runAction(() => updateOperation(member, id, patch), 'Mise à jour enregistrée.')}
                   notify={notify}
                 />
               ) : currentNav?.id === 'catalogue' ? (
                 <CatalogueView
                   state={state}
                   member={member}
+                  cfApps={cfApps}
+                  workerConnected={workerConnected}
                   onCreate={(d) =>
                     runAction(async () => {
                       await createProduct(member, state, d);
@@ -951,6 +1241,7 @@ export default function App() {
                   }
                   onUpdate={(id, d) => runAction(() => updateProduct(member, id, d), 'Produit mis à jour.')}
                   onOpenCloudflareSync={() => navigate('licences')}
+                  onRegisterAppOnD1={handleRegisterAppOnD1}
                   onCreateQuoteForProduct={(prod) =>
                     setQuoteModal({
                       open: true,
@@ -970,6 +1261,15 @@ export default function App() {
                     setLicensePrefill({ productId: prod.id, nonce: Date.now() });
                     setRoute('licences');
                   }}
+                  onAddExpenseForProduct={(prod) => {
+                    setExpensePrefill({
+                      productId: prod.id,
+                      allocationScope: 'single',
+                      category: 'Marketing & Acquisition',
+                      nonce: Date.now(),
+                    });
+                    setRoute('finance');
+                  }}
                 />
               ) : currentNav?.id === 'ventes' ? (
                 <SalesView
@@ -983,13 +1283,22 @@ export default function App() {
                   onSetQuoteStatus={async (id, status) => {
                     await runAction(() => setQuoteStatus(member, state, id, status), `Devis passé à « ${status} ».`);
                   }}
+                  onDeleteQuote={async (id) => {
+                    await runAction(() => deleteQuote(member, id), 'Devis supprimé définitivement.');
+                  }}
                   onCreateOrderFromQuote={async (quoteId) => {
                     await runAction(() => createOrderFromQuote(member, state, quoteId), 'Commande créée.');
                   }}
                   onSetOrderStatus={async (id, status) => {
                     await runAction(() => setOrderStatus(member, state, id, status), `Commande passée à « ${status} ».`);
                   }}
+                  onDeleteOrder={async (id) => {
+                    await runAction(() => deleteOrder(member, id), 'Commande supprimée définitivement.');
+                  }}
                   onCreateInvoice={(d) => runAction(() => createInvoice(member, state, d), 'Facture émise.')}
+                  onDeleteInvoice={async (id) => {
+                    await runAction(() => deleteInvoice(member, id), 'Facture supprimée définitivement.');
+                  }}
                   onCreateCredit={(d) => runAction(() => createCredit(member, state, d), 'Avoir émis.')}
                   onCreatePayment={(d) => runAction(() => createPayment(member, state, d), 'Paiement enregistré en attente.')}
                   onConfirmPayment={async (id) => {
@@ -998,18 +1307,6 @@ export default function App() {
                   onRejectPayment={(id, reason) => runAction(() => rejectPayment(member, state, id, reason), 'Paiement rejeté.')}
                   onPrint={(payload) => setPrintPayload(payload)}
                   onShare={(payload) => setSharePayload(payload)}
-                />
-              ) : currentNav?.id === 'projets' ? (
-                <ProjectsView
-                  state={state}
-                  member={member}
-                  onCreateProject={(d) =>
-                    runAction(async () => {
-                      await createProject(member, state, d);
-                    }, 'Projet créé.')
-                  }
-                  onUpdateProject={(id, patch) => runAction(() => updateProject(member, state, id, patch), 'Projet mis à jour.')}
-                  onAdvanceProject={(id, comment) => runAction(() => advanceProject(member, state, id, comment), 'Étape avancée.')}
                 />
               ) : currentNav?.id === 'licences' ? (
                 <LicensesView
@@ -1037,16 +1334,25 @@ export default function App() {
                   onDeleteLocalLicense={(id) =>
                     runAction(() => deleteLicenseRecord(member, id), 'Licence supprimée définitivement.')
                   }
-                  onSyncCfLicensesToLocal={async (cfLics, cfApps) => {
-                    const summary = await syncCfLicensesToLocal(member, cfLics, cfApps);
+                  onAuditLicenseEvent={async (action, targetLabel) => {
+                    try {
+                      await recordLicenseAuditEvent(member, action, targetLabel);
+                      await refresh();
+                    } catch {
+                      // Non-blocking audit logging
+                    }
+                  }}
+                  onSyncCfLicensesToLocal={async (cfLics, cfAppsList) => {
+                    const summary = await syncCfLicensesToLocal(member, cfLics, cfAppsList);
                     await refresh();
                     return summary;
                   }}
-                  onSyncCfAppsToCatalogue={async (cfApps) => {
-                    const summary = await syncCfProductsToCatalogue(member, cfApps);
+                  onSyncCfAppsToCatalogue={async (cfAppsList) => {
+                    const summary = await syncCfProductsToCatalogue(member, cfAppsList);
                     await refresh();
                     return summary;
                   }}
+                  onCfAppsChange={setCfApps}
                   onPrintLicense={(item) => setPrintPayload({ kind: 'license', item })}
                   onShareLicense={(item) => setSharePayload({ kind: 'license', item })}
                   onOpenAssistant={(prompt) => {
@@ -1057,19 +1363,50 @@ export default function App() {
                   onClearPrefill={() => setLicensePrefill(null)}
                   notify={notify}
                 />
-              ) : currentNav?.id === 'operations' ? (
-                <OperationsView
+              ) : currentNav?.id === 'finance' ? (
+                <FinanceView
                   state={state}
                   member={member}
-                  onCreate={(d) => runAction(() => createOperation(member, d), 'Élément créé.')}
-                  onUpdate={(id, patch) => runAction(() => updateOperation(member, id, patch), 'Mise à jour enregistrée.')}
+                  initialTab={route === 'reporting' ? 'bi' : undefined}
+                  prefillExpense={expensePrefill}
+                  onClearPrefillExpense={() => setExpensePrefill(null)}
+                  onNavigate={navigate}
+                  onCreateExpense={async (d) => {
+                    return runAction(async () => {
+                      await createExpense(member, d);
+                    }, 'Charge enregistrée.');
+                  }}
+                  onUpdateExpense={(id, patch) => runAction(() => updateExpense(member, id, patch), 'Charge mise à jour.')}
+                  onPayExpense={(id, amt, method) => runAction(() => payExpense(member, id, amt, method), 'Règlement de charge enregistré.')}
+                  onDeleteExpense={(id) => runAction(() => deleteExpense(member, id), 'Charge supprimée.')}
+                  onCreateDebt={async (d) => {
+                    return runAction(async () => {
+                      await createDebt(member, d);
+                    }, 'Dette enregistrée.');
+                  }}
+                  onPayDebt={(id, amt, method) => runAction(() => payDebt(member, id, amt, method), 'Remboursement enregistré.')}
+                  onDeleteDebt={(id) => runAction(() => deleteDebt(member, id), 'Dette supprimée.')}
+                  onCreateTreasury={async (d) => {
+                    return runAction(async () => {
+                      await createTreasuryMovement(member, d);
+                    }, 'Mouvement de trésorerie enregistré.');
+                  }}
+                  onDeleteTreasury={(id) => runAction(() => deleteTreasuryMovement(member, id), 'Mouvement supprimé.')}
+                  onSeedDemo={async () => {
+                    await runAction(() => seedDemoWorkspace(member, state), 'Exemples [Démo] chargés.');
+                  }}
+                  onClearDemo={async () => {
+                    await runAction(async () => {
+                      await clearDemoWorkspace(member);
+                    }, 'Données [Démo] effacées.');
+                  }}
                 />
-              ) : currentNav?.id === 'reporting' ? (
-                <ReportingView state={state} />
               ) : currentNav?.id === 'admin' ? (
                 <AdminView
                   state={state}
                   member={member}
+                  initialTab={route === 'journal' ? 'audit' : route === 'guide' ? 'guide' : undefined}
+                  onNavigate={navigate}
                   aiUser={aiUser}
                   aiAuthBusy={aiAuthBusy}
                   onSignInAi={handleSignInAi}
@@ -1094,6 +1431,11 @@ export default function App() {
                   onSeedDemo={async () => {
                     await runAction(() => seedDemoWorkspace(member, state), 'Données [Démo] chargées.');
                   }}
+                  onClearDemo={async () => {
+                    await runAction(async () => {
+                      await clearDemoWorkspace(member);
+                    }, 'Données [Démo] effacées.');
+                  }}
                   onResetWorkspace={async () => {
                     await runAction(async () => {
                       await resetLocalWorkspaceData(member);
@@ -1105,10 +1447,6 @@ export default function App() {
                   onLockNow={handleLockAppNow}
                   notify={notify}
                 />
-              ) : currentNav?.id === 'journal' ? (
-                <AuditView state={state} />
-              ) : currentNav?.id === 'guide' ? (
-                <GuideView member={member} onNavigate={navigate} />
               ) : null}
             </div>
           </main>
@@ -1117,7 +1455,7 @@ export default function App() {
         {/* Mobile Bottom Navigation */}
         <nav
           aria-label="Navigation rapide"
-          className="fixed inset-x-0 bottom-0 z-30 flex h-14 items-center justify-around border-t border-slate-200 bg-white lg:hidden dark:border-slate-800 dark:bg-slate-900"
+          className="pb-safe fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
         >
           {mobileQuickNav.map((item) => {
             const Icon = item.icon;
@@ -1127,21 +1465,21 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium ${
+                className={`flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-medium transition-colors ${
                   active ? 'accent-text font-semibold' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span className="truncate max-w-[72px]">{item.label.split(' ')[0]}</span>
+                <Icon className="h-4.5 w-4.5 shrink-0" />
+                <span className="max-w-full truncate">{item.shortLabel}</span>
               </button>
             );
           })}
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="flex flex-1 flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium text-slate-500 dark:text-slate-400"
+            className="flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400"
           >
-            <Menu className="h-4 w-4" />
+            <Menu className="h-4.5 w-4.5 shrink-0" />
             <span>Plus</span>
           </button>
         </nav>

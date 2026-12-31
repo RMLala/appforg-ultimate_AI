@@ -103,8 +103,8 @@ export function AppLockScreen({
   const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-950 p-4 text-slate-100">
-      <div className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+    <div className="pt-safe pb-safe flex min-h-dvh flex-col items-center justify-center bg-slate-950 p-3 sm:p-4 text-slate-100">
+      <div className="w-full max-w-xs rounded-2xl border border-slate-800 bg-slate-900 p-5 sm:p-6 shadow-2xl">
         <div className="flex flex-col items-center text-center">
           <img
             src="/pwa-192x192.png"

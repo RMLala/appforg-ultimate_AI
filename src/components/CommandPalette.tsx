@@ -9,6 +9,7 @@ import {
   Sparkles,
   UserCheck,
   Users,
+  Wallet,
   Wrench,
   X,
 } from 'lucide-react';
@@ -180,11 +181,37 @@ export function CommandPalette({
       if (match(op.number, op.title, op.status, op.priority, op.assignee)) {
         items.push({
           id: `op-${op.id}`,
-          category: 'Opérations & SAV',
+          category: 'Livraisons SAV',
           title: `${op.number} · ${op.title}`,
           subtitle: `${op.status} · Priorité ${op.priority}`,
           route: 'operations',
           icon: Wrench,
+        });
+      }
+    });
+
+    (state.expenses || []).forEach((exp) => {
+      if (match(exp.number, exp.title, exp.category, exp.supplier, exp.status)) {
+        items.push({
+          id: `exp-${exp.id}`,
+          category: 'Charges',
+          title: `${exp.number} · ${exp.title}`,
+          subtitle: `${exp.category} · ${formatMoney(exp.amount, cur)} · ${exp.status}`,
+          route: 'finance',
+          icon: Wallet,
+        });
+      }
+    });
+
+    (state.debts || []).forEach((d) => {
+      if (match(d.number, d.creditor, d.kind, d.status)) {
+        items.push({
+          id: `debt-${d.id}`,
+          category: 'Dettes',
+          title: `${d.number} · ${d.creditor}`,
+          subtitle: `${d.status} · ${formatMoney(d.principal, cur)}`,
+          route: 'finance',
+          icon: Wallet,
         });
       }
     });

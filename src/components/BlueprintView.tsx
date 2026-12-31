@@ -74,12 +74,12 @@ import {
 } from './ui';
 
 const STEPS = [
-  { id: 0, label: '1. Besoin & identité' },
-  { id: 1, label: '2. Plateformes & V3' },
-  { id: 2, label: '3. Modules & métier' },
-  { id: 3, label: '4. Design & Premium' },
-  { id: 4, label: '5. Sécurité & devis' },
-  { id: 5, label: '6. Prompt IA & actions' },
+  { id: 0, label: '1. Besoin, identité' },
+  { id: 1, label: '2. Plateformes, V3' },
+  { id: 2, label: '3. Modules, métier' },
+  { id: 3, label: '4. Design, Premium' },
+  { id: 4, label: '5. Sécurité, devis' },
+  { id: 5, label: '6. Prompt IA, actions' },
 ];
 
 function toggleItem(list: string[], value: string): string[] {
@@ -138,6 +138,7 @@ export function BlueprintView({
   onCreateProjectFromBlueprint: (bp: {
     id: string;
     name: string;
+    personal?: boolean;
     clientId?: string;
     notes: string;
   }) => Promise<string | null>;
@@ -610,7 +611,7 @@ export function BlueprintView({
       </div>
 
       {/* Stepper */}
-      <div className="flex gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
+      <div className="no-scrollbar flex gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
         {STEPS.map((s) => (
           <button
             key={s.id}
@@ -1432,6 +1433,7 @@ export function BlueprintView({
                     const newProjectId = await onCreateProjectFromBlueprint({
                       id: saved.id,
                       name: spec.appName.trim(),
+                      personal: false,
                       clientId,
                       notes: `Issu du dossier ${saved.number} — ${spec.offerTier}. ${spec.objective}`.slice(0, 1900),
                     });
@@ -1439,6 +1441,25 @@ export function BlueprintView({
                   }}
                 >
                   <FolderKanban className="h-3.5 w-3.5" /> {projectId ? 'Projet déjà créé' : 'Créer projet (Circuit B)'}
+                </Button>
+
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!can(member.role, 'projets', 'w') || Boolean(projectId)}
+                  onClick={async () => {
+                    const saved = await handleSave('en projet');
+                    if (!saved) return;
+                    const newProjectId = await onCreateProjectFromBlueprint({
+                      id: saved.id,
+                      name: spec.appName.trim(),
+                      personal: true,
+                      notes: `Projet interne R&D issu du dossier ${saved.number} — ${spec.offerTier}. ${spec.objective}`.slice(0, 1900),
+                    });
+                    if (newProjectId) setProjectId(newProjectId);
+                  }}
+                >
+                  <FolderKanban className="h-3.5 w-3.5" /> {projectId ? 'Projet déjà créé' : 'Projet interne R&D (sans client)'}
                 </Button>
 
                 <Button

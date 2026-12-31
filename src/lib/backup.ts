@@ -42,6 +42,9 @@ export const TRACKED_BACKUP_ENTITIES = [
   { key: 'projects', label: 'Projets' },
   { key: 'licenses', label: 'Licences' },
   { key: 'operations', label: 'Opérations & SAV' },
+  { key: 'expenses', label: 'Charges & Dépenses' },
+  { key: 'debts', label: 'Dettes & Engagements' },
+  { key: 'treasury', label: 'Mouvements Trésorerie' },
 ] as const;
 
 export type TrackedEntityKey = (typeof TRACKED_BACKUP_ENTITIES)[number]['key'];
@@ -95,6 +98,9 @@ export function buildWorkspaceBackupJson(state: WorkspaceState): {
     licenses: state.licenses,
     operations: state.operations,
     blueprints: state.blueprints,
+    expenses: state.expenses || [],
+    debts: state.debts || [],
+    treasury: state.treasury || [],
   };
   const json = JSON.stringify(payload, null, 2);
   return {

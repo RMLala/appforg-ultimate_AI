@@ -234,7 +234,7 @@ export function AiAssistantDrawer({
       <aside
         role="dialog"
         aria-label="Assistant IA AppForge Studio Business Ultimate"
-        className="relative z-10 flex h-full w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="pt-safe pb-safe relative z-10 flex h-dvh w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
       >
         {/* Header */}
         <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Copy, Download, FileCheck2, Pencil, Plus, Printer, Share2, SlidersHorizontal } from 'lucide-react';
+import { ArrowUpDown, Copy, Download, FileCheck2, Pencil, Plus, Printer, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
 import {
   addDaysIso,
   buildCsv,
@@ -36,6 +36,7 @@ import type {
 } from '../types';
 import {
   Button,
+  ConfirmModal,
   EmptyState,
   Field,
   Input,
@@ -57,9 +58,12 @@ export function SalesView({
   onEditQuote,
   onDuplicateQuote,
   onSetQuoteStatus,
+  onDeleteQuote,
   onCreateOrderFromQuote,
   onSetOrderStatus,
+  onDeleteOrder,
   onCreateInvoice,
+  onDeleteInvoice,
   onCreateCredit,
   onCreatePayment,
   onConfirmPayment,
@@ -73,9 +77,12 @@ export function SalesView({
   onEditQuote: (q: QuoteRecord) => void;
   onDuplicateQuote: (id: string) => Promise<void>;
   onSetQuoteStatus: (id: string, status: QuoteStatus) => Promise<void>;
+  onDeleteQuote?: (id: string) => Promise<void>;
   onCreateOrderFromQuote: (quoteId: string) => Promise<void>;
   onSetOrderStatus: (id: string, status: OrderStatus) => Promise<void>;
+  onDeleteOrder?: (id: string) => Promise<void>;
   onCreateInvoice: (d: { orderId: string; type: InvoiceType; amount: string; dueDate: string; note: string }) => Promise<boolean>;
+  onDeleteInvoice?: (id: string) => Promise<void>;
   onCreateCredit: (d: { invoiceId: string; amount: string; reason: string }) => Promise<boolean>;
   onCreatePayment: (d: { invoiceId: string; amount: string; method: string; reference: string; proof: string }) => Promise<boolean>;
   onConfirmPayment: (id: string) => Promise<void>;
@@ -130,6 +137,12 @@ export function SalesView({
   // Reject payment modal
   const [rejectPay, setRejectPay] = useState<PaymentRecord | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+
+  // Direct delete confirmation
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: 'quote' | 'order' | 'invoice'; id: string; label: string; detail: string }
+    | null
+  >(null);
 
   const [busy, setBusy] = useState(false);
 
@@ -614,6 +627,26 @@ export function SalesView({
                             <Button size="sm" variant="ghost" title="Imprimer PDF" onClick={() => onPrint({ kind: 'quote', item })}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
+                            {canSalesW && onDeleteQuote && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                title="Supprimer définitivement ce devis"
+                                onClick={() =>
+                                  setDeleteTarget({
+                                    kind: 'quote',
+                                    id: item.id,
+                                    label: `${item.number} (${clientName(item.clientId)})`,
+                                    detail: hasOrder
+                                      ? 'Les commandes et dossiers de conception liés resteront conservés mais détachés de ce devis.'
+                                      : 'Le devis sera retiré définitivement avec mention dans le Journal d’audit.',
+                                  })
+                                }
+                                className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -692,6 +725,24 @@ export function SalesView({
                             <Button size="sm" variant="ghost" title="Imprimer" onClick={() => onPrint({ kind: 'order', item })}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
+                            {canSalesW && onDeleteOrder && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                title="Supprimer définitivement cette commande"
+                                onClick={() =>
+                                  setDeleteTarget({
+                                    kind: 'order',
+                                    id: item.id,
+                                    label: `${item.number} (${clientName(item.clientId)})`,
+                                    detail: 'Les projets, factures et licences éventuellement liés seront détachés proprement et l’action sera journalisée.',
+                                  })
+                                }
+                                className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -771,6 +822,32 @@ export function SalesView({
                             <Button size="sm" variant="ghost" title="Imprimer" onClick={() => onPrint({ kind: 'invoice', item })}>
                               <Printer className="h-3.5 w-3.5" />
                             </Button>
+                            {canSalesW && onDeleteInvoice && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                title="Supprimer définitivement cette facture"
+                                onClick={() => {
+                                  const linkedPays = state.payments.filter((p) => p.invoiceId === item.id).length;
+                                  const linkedCredits = state.credits.filter((c) => c.invoiceId === item.id).length;
+                                  const extras: string[] = [];
+                                  if (linkedPays > 0) extras.push(`${linkedPays} paiement(s) lié(s)`);
+                                  if (linkedCredits > 0) extras.push(`${linkedCredits} avoir(s) lié(s)`);
+                                  setDeleteTarget({
+                                    kind: 'invoice',
+                                    id: item.id,
+                                    label: `${item.number} (${clientName(item.clientId)})`,
+                                    detail:
+                                      extras.length > 0
+                                        ? `Attention : ${extras.join(' et ')} rattaché(s) à cette facture seront également supprimés pour conserver la cohérence comptable.`
+                                        : 'La facture sera supprimée définitivement avec mention dans le Journal d’audit.',
+                                  });
+                                }}
+                                className="text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1082,6 +1159,33 @@ export function SalesView({
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.kind === 'quote'
+            ? `Supprimer le devis ${deleteTarget.label} ?`
+            : deleteTarget?.kind === 'order'
+              ? `Supprimer la commande ${deleteTarget.label} ?`
+              : deleteTarget?.kind === 'invoice'
+                ? `Supprimer la facture ${deleteTarget.label} ?`
+                : 'Confirmer la suppression'
+        }
+        message={deleteTarget?.detail || 'Cette action est irréversible.'}
+        confirmLabel="Supprimer définitivement"
+        danger
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          void (async () => {
+            if (target.kind === 'quote' && onDeleteQuote) await onDeleteQuote(target.id);
+            else if (target.kind === 'order' && onDeleteOrder) await onDeleteOrder(target.id);
+            else if (target.kind === 'invoice' && onDeleteInvoice) await onDeleteInvoice(target.id);
+          })();
+        }}
+      />
     </div>
   );
 }

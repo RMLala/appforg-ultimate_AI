@@ -22,6 +22,7 @@ import {
 import {
   addDaysIso,
   can,
+  CANONICAL_PRODUCT_ID,
   checkProjectStageGuard,
   computeLicenseExpiry,
   computeLines,
@@ -30,6 +31,7 @@ import {
   DEFAULT_TRIAL_CLOUD_BYTES,
   DEFAULT_TRIAL_REQUESTS_DAY,
   defaultCompanyConfig,
+  DISPLAY_APP_NAME,
   EPS,
   fail,
   generateLicenseKey,
@@ -37,6 +39,7 @@ import {
   invoiceDue,
   invoicePaid,
   invoicePending,
+  isDemoEntry,
   isoDay,
   isValidSafeUrl,
   LEAD_CLOSED,
@@ -67,7 +70,13 @@ import type {
   CfLicense,
   ClientRecord,
   CompanyConfig,
+  DebtKind,
+  DebtRecord,
+  DebtStatus,
   DocumentLine,
+  ExpenseAllocationScope,
+  ExpenseRecord,
+  ExpenseStatus,
   InvoiceType,
   LeadStage,
   LicenseMode,
@@ -85,6 +94,7 @@ import type {
   QuoteStatus,
   ResourceKey,
   Role,
+  TreasuryMovement,
   UserAppearancePref,
   WorkspaceState,
 } from '../types';
@@ -170,6 +180,9 @@ function defaultWorkspaceState(): WorkspaceState {
     licenses: [],
     operations: [],
     blueprints: [],
+    expenses: [],
+    debts: [],
+    treasury: [],
     audit: [],
   };
 }
@@ -205,6 +218,9 @@ function readRawWorkspace(): WorkspaceState {
       licenses: Array.isArray(parsed.licenses) ? parsed.licenses : [],
       operations: Array.isArray(parsed.operations) ? parsed.operations : [],
       blueprints: Array.isArray(parsed.blueprints) ? parsed.blueprints : [],
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : [],
+      debts: Array.isArray(parsed.debts) ? parsed.debts : [],
+      treasury: Array.isArray(parsed.treasury) ? parsed.treasury : [],
       audit: Array.isArray(parsed.audit) ? parsed.audit : [],
     };
   } catch {
@@ -311,6 +327,9 @@ export async function loadWorkspace(member: MemberRecord): Promise<WorkspaceStat
     licenses: can(r, 'licences') ? [...raw.licenses].sort((a, b) => (a.number < b.number ? 1 : -1)) : [],
     operations: can(r, 'operations') ? [...raw.operations].sort((a, b) => (a.number < b.number ? 1 : -1)) : [],
     blueprints: can(r, 'conception') ? [...raw.blueprints].sort((a, b) => (a.number < b.number ? 1 : -1)) : [],
+    expenses: can(r, 'finance') ? [...(raw.expenses || [])].sort((a, b) => (a.date < b.date ? 1 : -1)) : [],
+    debts: can(r, 'finance') ? [...(raw.debts || [])].sort((a, b) => (a.date < b.date ? 1 : -1)) : [],
+    treasury: can(r, 'finance') ? [...(raw.treasury || [])].sort((a, b) => (a.date < b.date ? 1 : -1)) : [],
     audit: canDir ? sortedAudit : [],
   };
 }
@@ -595,6 +614,7 @@ export async function createProduct(
     name: string;
     type: ProductType;
     category?: string;
+    icon?: string;
     price: unknown;
     licenseType?: string;
     duration?: string;
@@ -637,6 +657,7 @@ export async function createProduct(
     name,
     type: data.type,
     category: cleanStr(data.category, 80),
+    icon: cleanStr(data.icon, 40) || undefined,
     price,
     licenseType: cleanStr(data.licenseType, 40),
     duration: cleanStr(data.duration, 60),
@@ -662,6 +683,7 @@ export async function updateProduct(
   patch: Partial<{
     name: string;
     category: string;
+    icon: string;
     price: unknown;
     licenseType: string;
     duration: string;
@@ -685,6 +707,7 @@ export async function updateProduct(
   const nextProd: ProductRecord = { ...cur };
   if (patch.name !== undefined) nextProd.name = requireText(patch.name, 'Nom obligatoire.', 160);
   if (patch.category !== undefined) nextProd.category = cleanStr(patch.category, 80);
+  if (patch.icon !== undefined) nextProd.icon = cleanStr(patch.icon, 40) || undefined;
   if (patch.price !== undefined) nextProd.price = round2(parseStrictNumber(patch.price, 'Prix', { min: 0 }));
   if (patch.licenseType !== undefined) nextProd.licenseType = cleanStr(patch.licenseType, 40);
   if (patch.duration !== undefined) nextProd.duration = cleanStr(patch.duration, 60);
@@ -848,6 +871,25 @@ export async function setQuoteStatus(member: MemberRecord, _state: WorkspaceStat
   persistRawWorkspace(ws);
 }
 
+export async function deleteQuote(member: MemberRecord, quoteId: string): Promise<void> {
+  assertRole(member, 'ventes', 'w');
+  const ws = readRawWorkspace();
+  const q = ws.quotes.find((x) => x.id === quoteId);
+  if (!q) fail('Devis introuvable.');
+  const clientName = ws.clients.find((c) => c.id === q.clientId)?.name || '';
+  ws.quotes = ws.quotes.filter((x) => x.id !== quoteId);
+  ws.blueprints = ws.blueprints.map((bp) => (bp.quoteId === quoteId ? { ...bp, quoteId: '' } : bp));
+  ws.orders = ws.orders.map((o) => (o.quoteId === quoteId ? { ...o, quoteId: '' } : o));
+  appendAuditEntry(
+    ws,
+    member,
+    'suppression définitive',
+    'devis',
+    `${q.number}${clientName ? ` · ${clientName}` : ''} · ${q.total}`
+  );
+  persistRawWorkspace(ws);
+}
+
 export async function createOrderFromQuote(member: MemberRecord, _state: WorkspaceState, quoteId: string) {
   assertRole(member, 'ventes', 'w');
   const ws = readRawWorkspace();
@@ -890,6 +932,26 @@ export async function setOrderStatus(member: MemberRecord, _state: WorkspaceStat
   persistRawWorkspace(ws);
 }
 
+export async function deleteOrder(member: MemberRecord, orderId: string): Promise<void> {
+  assertRole(member, 'ventes', 'w');
+  const ws = readRawWorkspace();
+  const o = ws.orders.find((x) => x.id === orderId);
+  if (!o) fail('Commande introuvable.');
+  const clientName = ws.clients.find((c) => c.id === o.clientId)?.name || '';
+  ws.orders = ws.orders.filter((x) => x.id !== orderId);
+  ws.projects = ws.projects.map((pr) => (pr.orderId === orderId ? { ...pr, orderId: '' } : pr));
+  ws.invoices = ws.invoices.map((inv) => (inv.orderId === orderId ? { ...inv, orderId: '' } : inv));
+  ws.licenses = ws.licenses.map((lic) => (lic.orderId === orderId ? { ...lic, orderId: '' } : lic));
+  appendAuditEntry(
+    ws,
+    member,
+    'suppression définitive',
+    'commandes',
+    `${o.number}${clientName ? ` · ${clientName}` : ''} · ${o.total}`
+  );
+  persistRawWorkspace(ws);
+}
+
 export async function createInvoice(
   member: MemberRecord,
   _state: WorkspaceState,
@@ -918,6 +980,31 @@ export async function createInvoice(
     linesSnapshot: o.lines.slice(0, 50),
   });
   appendAuditEntry(ws, member, 'émission', 'factures', `${number} (${data.type})`);
+  persistRawWorkspace(ws);
+}
+
+export async function deleteInvoice(member: MemberRecord, invoiceId: string): Promise<void> {
+  assertRole(member, 'ventes', 'w');
+  const ws = readRawWorkspace();
+  const inv = ws.invoices.find((x) => x.id === invoiceId);
+  if (!inv) fail('Facture introuvable.');
+  const clientName = ws.clients.find((c) => c.id === inv.clientId)?.name || '';
+  const removedPayments = ws.payments.filter((p) => p.invoiceId === invoiceId).length;
+  const removedCredits = ws.credits.filter((c) => c.invoiceId === invoiceId).length;
+  ws.invoices = ws.invoices.filter((x) => x.id !== invoiceId);
+  ws.payments = ws.payments.filter((p) => p.invoiceId !== invoiceId);
+  ws.credits = ws.credits.filter((c) => c.invoiceId !== invoiceId);
+  ws.licenses = ws.licenses.map((lic) => (lic.invoiceId === invoiceId ? { ...lic, invoiceId: '' } : lic));
+  const extra: string[] = [];
+  if (removedPayments > 0) extra.push(`${removedPayments} paiement(s) retiré(s)`);
+  if (removedCredits > 0) extra.push(`${removedCredits} avoir(s) retiré(s)`);
+  appendAuditEntry(
+    ws,
+    member,
+    'suppression définitive',
+    'factures',
+    `${inv.number}${clientName ? ` · ${clientName}` : ''} · ${inv.amount}${extra.length ? ` (${extra.join(', ')})` : ''}`
+  );
   persistRawWorkspace(ws);
 }
 
@@ -1029,7 +1116,17 @@ export async function rejectPayment(member: MemberRecord, _state: WorkspaceState
 export async function createProject(
   member: MemberRecord,
   _state: WorkspaceState,
-  data: { name: string; personal: boolean; clientId?: string; orderId?: string; deadline?: string; assignee?: string; notes?: string }
+  data: {
+    name: string;
+    personal: boolean;
+    clientId?: string;
+    orderId?: string;
+    productId?: string;
+    productCode?: string;
+    deadline?: string;
+    assignee?: string;
+    notes?: string;
+  }
 ) {
   assertRole(member, 'projets', 'w');
   const ws = readRawWorkspace();
@@ -1055,6 +1152,8 @@ export async function createProject(
     personal: Boolean(data.personal),
     clientId,
     orderId,
+    productId: cleanStr(data.productId, 128),
+    productCode: cleanStr(data.productCode, 60),
     stage: PROJECT_STAGES[0],
     deadline: cleanStr(data.deadline, 10),
     assignee: cleanStr(data.assignee, 120),
@@ -1071,7 +1170,16 @@ export async function updateProject(
   member: MemberRecord,
   _state: WorkspaceState,
   projectId: string,
-  patch: { name?: string; clientId?: string; orderId?: string; deadline?: string; assignee?: string; notes?: string }
+  patch: {
+    name?: string;
+    clientId?: string;
+    orderId?: string;
+    productId?: string;
+    productCode?: string;
+    deadline?: string;
+    assignee?: string;
+    notes?: string;
+  }
 ) {
   assertRole(member, 'projets', 'w');
   const ws = readRawWorkspace();
@@ -1083,6 +1191,8 @@ export async function updateProject(
   if (patch.deadline !== undefined) updated.deadline = cleanStr(patch.deadline, 10);
   if (patch.assignee !== undefined) updated.assignee = cleanStr(patch.assignee, 120);
   if (patch.notes !== undefined) updated.notes = cleanStr(patch.notes, 2000);
+  if (patch.productId !== undefined) updated.productId = cleanStr(patch.productId, 128);
+  if (patch.productCode !== undefined) updated.productCode = cleanStr(patch.productCode, 60);
   if (!pr.personal && patch.clientId !== undefined) {
     if (patch.clientId && !ws.clients.some((c) => c.id === patch.clientId)) fail('Client introuvable.');
     updated.clientId = patch.clientId;
@@ -1102,6 +1212,113 @@ export async function updateProject(
   ws.projects[idx] = updated;
   appendAuditEntry(ws, member, 'modification', 'projets', updated.name);
   persistRawWorkspace(ws);
+}
+
+export async function registerProjectAsProduct(
+  member: MemberRecord,
+  projectId: string,
+  data: {
+    identifiant: string;
+    name: string;
+    type?: ProductType;
+    category?: string;
+    price?: unknown;
+    licenseType?: string;
+    currentVersion?: string;
+    cloudEnabled?: boolean;
+    workspaceEnabled?: boolean;
+    collaborationEnabled?: boolean;
+    maxUsers?: unknown;
+    maxDevices?: unknown;
+    description?: string;
+    status?: 'actif' | 'inactif';
+  }
+): Promise<{ productId: string; productCode: string; created: boolean }> {
+  assertRole(member, 'catalogue', 'w');
+  const ws = readRawWorkspace();
+  const prIdx = ws.projects.findIndex((p) => p.id === projectId);
+  if (prIdx < 0) fail('Projet introuvable.');
+  const pr = ws.projects[prIdx];
+
+  const identifiant = normalizeProductCode(data.identifiant || pr.name);
+  if (identifiant.length < 2) fail('Identifiant produit invalide (min 2 caractères alphanumériques).');
+  const name = requireText(data.name || pr.name, 'Nom de l’application obligatoire.', 160);
+  const price = round2(parseStrictNumber(data.price ?? 0, 'Prix', { min: 0 }));
+  const maxDevices = Math.round(parseStrictNumber(data.maxDevices ?? 3, 'Plafond d’appareils', { min: 1, max: 10 }));
+  const maxUsers = Math.round(parseStrictNumber(data.maxUsers ?? 1, 'Utilisateurs max', { min: 1, max: 100 }));
+  const cloudEnabled = data.cloudEnabled ?? true;
+  const workspaceEnabled = data.workspaceEnabled ?? false;
+  const collaborationEnabled = data.collaborationEnabled ?? false;
+  const policyErr = validateProductPolicy({ cloudEnabled, workspaceEnabled, collaborationEnabled, maxUsers, maxDevices });
+  if (policyErr) fail(policyErr);
+
+  const existingIdx = ws.products.findIndex(
+    (p) => (pr.productId && p.id === pr.productId) || p.identifiant.toUpperCase() === identifiant
+  );
+  let productId = '';
+  let created = false;
+  if (existingIdx >= 0) {
+    const cur = ws.products[existingIdx];
+    productId = cur.id;
+    ws.products[existingIdx] = {
+      ...cur,
+      identifiant,
+      name,
+      category: cleanStr(data.category, 80) || cur.category,
+      price,
+      licenseType: cleanStr(data.licenseType, 40) || cur.licenseType,
+      currentVersion: cleanStr(data.currentVersion, 40) || cur.currentVersion,
+      cloudEnabled,
+      workspaceEnabled,
+      collaborationEnabled,
+      maxUsers,
+      maxDevices,
+      description: cleanStr(data.description, 1500) || cur.description,
+      status: data.status === 'inactif' ? 'inactif' : 'actif',
+    };
+    appendAuditEntry(ws, member, 'màj app projet', 'produits', `${identifiant} · ${name}`);
+  } else {
+    created = true;
+    productId = sanitizeId(uid());
+    ws.products.push({
+      id: productId,
+      identifiant,
+      name,
+      type: data.type && PRODUCT_TYPES.includes(data.type) ? data.type : pr.personal ? 'standard' : 'sur mesure',
+      category: cleanStr(data.category, 80) || (pr.personal ? 'Produit Studio' : 'Sur mesure'),
+      price,
+      licenseType: cleanStr(data.licenseType, 40) || 'annual',
+      duration: '12 mois',
+      currentVersion: cleanStr(data.currentVersion, 40) || '1.0.0',
+      downloadUrl: '',
+      cloudEnabled,
+      workspaceEnabled,
+      collaborationEnabled,
+      maxUsers,
+      maxDevices,
+      description: cleanStr(data.description, 1500) || cleanStr(pr.notes, 1500),
+      status: data.status === 'inactif' ? 'inactif' : 'actif',
+      createdDay: isoDay(),
+    });
+    appendAuditEntry(ws, member, 'création app directe', 'produits', `${identifiant} · ${name} (depuis ${pr.number})`);
+  }
+
+  ws.projects[prIdx] = {
+    ...pr,
+    productId,
+    productCode: identifiant,
+    history: [
+      ...(pr.history || []),
+      {
+        at: isoDay(),
+        stage: pr.stage,
+        comment: `Application ${identifiant} enregistrée dans AppForge Admin`,
+        by: member.name,
+      },
+    ].slice(-80),
+  };
+  persistRawWorkspace(ws);
+  return { productId, productCode: identifiant, created };
 }
 
 export async function advanceProject(member: MemberRecord, _state: WorkspaceState, projectId: string, comment = '') {
@@ -1126,7 +1343,9 @@ export async function createLicenseRecord(
   member: MemberRecord,
   _state: WorkspaceState,
   data: {
-    productId: string;
+    productId?: string;
+    productCodeOverride?: string;
+    productNameOverride?: string;
     clientId?: string;
     orderId?: string;
     invoiceId?: string;
@@ -1134,8 +1353,8 @@ export async function createLicenseRecord(
     cfLicenseId?: string;
     type: LicensePlan;
     licenseMode: LicenseMode;
-    maxDevices: unknown;
-    cloudEnabled: boolean;
+    maxDevices?: unknown;
+    cloudEnabled?: boolean;
     cloudQuotaBytes?: unknown;
     cloudRequestsDay?: unknown;
     features?: string[];
@@ -1148,12 +1367,34 @@ export async function createLicenseRecord(
 ) {
   assertRole(member, 'licences', 'w');
   const ws = readRawWorkspace();
-  const product = ws.products.find((p) => p.id === data.productId);
-  if (!product) fail('Application / produit introuvable.');
+  const isOwner = data.type === 'owner' || data.licenseMode === 'owner_master';
+  const rawProdId = cleanStr(data.productId, 128);
+  const rawCode = normalizeProductCode(data.productCodeOverride || rawProdId || '');
+  const matchedProduct = ws.products.find(
+    (p) => (rawProdId && p.id === rawProdId) || (rawCode && p.identifiant.toUpperCase() === rawCode)
+  );
+  if (!matchedProduct && !isOwner) fail('Application / produit introuvable.');
+
+  const resolvedCode = matchedProduct?.identifiant || rawCode || CANONICAL_PRODUCT_ID;
+  const resolvedProductId = matchedProduct?.id || resolvedCode;
+  const resolvedProductName =
+    matchedProduct?.name ||
+    cleanStr(data.productNameOverride, 160) ||
+    (resolvedCode === CANONICAL_PRODUCT_ID ? DISPLAY_APP_NAME : resolvedCode);
+  const productDescriptor = matchedProduct || {
+    identifiant: resolvedCode,
+    cloudEnabled: true,
+    workspaceEnabled: true,
+    collaborationEnabled: true,
+    maxUsers: 10,
+    maxDevices: 10,
+    status: 'actif' as const,
+  };
+
   const cleanClientId = cleanStr(data.clientId, 128);
   if (cleanClientId && !ws.clients.some((c) => c.id === cleanClientId)) fail('Client introuvable.');
-  const maxDevices = Math.round(parseStrictNumber(data.maxDevices, 'Appareils max', { min: 1, max: 10 }));
-  const isOwner = data.type === 'owner' || data.licenseMode === 'owner_master';
+  const rawMaxDevices = data.maxDevices === undefined || data.maxDevices === '' ? (isOwner ? 10 : 1) : data.maxDevices;
+  const maxDevices = Math.round(parseStrictNumber(rawMaxDevices, 'Appareils max', { min: 1, max: 10 }));
   const isFreeOrInternal =
     isOwner ||
     data.type === 'test_day' ||
@@ -1161,7 +1402,7 @@ export async function createLicenseRecord(
     Boolean(data.freeDirect);
 
   const err = validateLicenseEmission({
-    product,
+    product: productDescriptor,
     plan: data.type,
     licenseMode: data.licenseMode,
     maxDevices,
@@ -1212,9 +1453,9 @@ export async function createLicenseRecord(
     number,
     licenseKey,
     cfLicenseId: cleanStr(data.cfLicenseId, 128),
-    productId: product.id,
-    productCode: product.identifiant,
-    productName: product.name,
+    productId: resolvedProductId,
+    productCode: resolvedCode,
+    productName: resolvedProductName,
     clientId: cleanClientId,
     orderId: cleanStr(data.orderId, 128),
     invoiceId: cleanStr(data.invoiceId, 128),
@@ -1224,7 +1465,7 @@ export async function createLicenseRecord(
     status: 'active',
     maxDevices,
     devices: [],
-    cloudEnabled: Boolean(data.cloudEnabled),
+    cloudEnabled: Boolean(data.cloudEnabled ?? true),
     cloudQuotaBytes,
     cloudRequestsDay,
     features: (data.features || []).slice(0, 20),
@@ -1239,14 +1480,16 @@ export async function createLicenseRecord(
         stage: 'Créée',
         comment: data.workerSynced
           ? 'Émise via Worker Cloudflare V3'
-          : isFreeOrInternal
-            ? 'Créée directement (interne / gratuit / famille)'
-            : 'Dossier commercial local',
+          : isOwner
+            ? 'Créée librement (OWNER MASTER sans exigence)'
+            : isFreeOrInternal
+              ? 'Créée directement (interne / gratuit / famille)'
+              : 'Dossier commercial local',
         by: member.name,
       },
     ],
   });
-  appendAuditEntry(ws, member, 'création licence', 'licences', `${number} · ${product.identifiant} (${data.licenseMode})`);
+  appendAuditEntry(ws, member, 'création licence', 'licences', `${number} · ${resolvedCode} (${data.licenseMode})`);
   persistRawWorkspace(ws);
   return { id, number, licenseKey };
 }
@@ -1256,8 +1499,28 @@ export async function deleteLicenseRecord(member: MemberRecord, licenseId: strin
   const ws = readRawWorkspace();
   const target = ws.licenses.find((l) => l.id === licenseId);
   if (!target) fail('Licence introuvable.');
+  const clientName = ws.clients.find((c) => c.id === target.clientId)?.name || '';
   ws.licenses = ws.licenses.filter((l) => l.id !== licenseId);
-  appendAuditEntry(ws, member, 'suppression définitive', 'licences', `${target.number} · ${target.productCode} (${target.licenseKey})`);
+  const details = [
+    `${target.number} · ${target.productCode} (${target.licenseKey})`,
+    `statut : ${target.status}`,
+    clientName ? `titulaire : ${clientName}` : '',
+    target.revokeReason ? `motif révocation : ${target.revokeReason}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  appendAuditEntry(ws, member, 'suppression définitive', 'licences', details);
+  persistRawWorkspace(ws);
+}
+
+export async function recordLicenseAuditEvent(
+  member: MemberRecord,
+  action: string,
+  targetLabel: string
+): Promise<void> {
+  assertRole(member, 'licences', 'w');
+  const ws = readRawWorkspace();
+  appendAuditEntry(ws, member, action, 'licences', cleanStr(targetLabel, 500));
   persistRawWorkspace(ws);
 }
 
@@ -1737,11 +2000,354 @@ export async function deleteBlueprint(member: MemberRecord, id: string, label: s
   persistRawWorkspace(ws);
 }
 
-// ---------- Idempotent Demo Seed ----------
+// ---------- Finance: Charges, Dettes & Trésorerie ----------
+function computeExpenseStatus(amount: number, paidAmount: number): ExpenseStatus {
+  if (paidAmount + EPS >= amount) return 'payée';
+  if (paidAmount > EPS) return 'partielle';
+  return 'à payer';
+}
+
+function computeDebtStatus(principal: number, paidAmount: number, dueDate: string): DebtStatus {
+  if (paidAmount + EPS >= principal) return 'soldée';
+  if (dueDate && dueDate < isoDay()) return 'en retard';
+  return 'en cours';
+}
+
+function normalizeExpenseAllocation(input: {
+  allocationScope?: unknown;
+  productId?: unknown;
+  productIds?: unknown;
+}): {
+  allocationScope: ExpenseAllocationScope;
+  productId?: string;
+  productIds?: string[];
+} {
+  const rawScope = String(input.allocationScope || '').trim() as ExpenseAllocationScope;
+  const cleanSingle = cleanStr(input.productId, 128) || undefined;
+  const cleanList = Array.isArray(input.productIds)
+    ? Array.from(new Set(input.productIds.map((x) => cleanStr(x, 128)).filter(Boolean)))
+    : [];
+
+  if (rawScope === 'all') {
+    return { allocationScope: 'all', productId: undefined, productIds: undefined };
+  }
+  if (rawScope === 'selected') {
+    const list = cleanList.length ? cleanList : cleanSingle ? [cleanSingle] : [];
+    if (!list.length) fail('Sélectionnez au moins une application pour cette charge multi-apps.');
+    return {
+      allocationScope: 'selected',
+      productId: list.length === 1 ? list[0] : undefined,
+      productIds: list,
+    };
+  }
+  if (rawScope === 'none') {
+    return { allocationScope: 'none', productId: undefined, productIds: undefined };
+  }
+  if (rawScope === 'single' || cleanSingle) {
+    if (!cleanSingle) {
+      return { allocationScope: 'none', productId: undefined, productIds: undefined };
+    }
+    return { allocationScope: 'single', productId: cleanSingle, productIds: [cleanSingle] };
+  }
+  return { allocationScope: 'none', productId: undefined, productIds: undefined };
+}
+
+export async function createExpense(
+  member: MemberRecord,
+  data: {
+    title: string;
+    category: string;
+    supplier?: string;
+    amount: unknown;
+    paidAmount?: unknown;
+    date?: string;
+    dueDate?: string;
+    paymentMethod?: string;
+    allocationScope?: ExpenseAllocationScope;
+    productId?: string;
+    productIds?: string[];
+    projectId?: string;
+    notes?: string;
+  }
+) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const title = requireText(data.title, 'Libellé de la charge obligatoire.', 180);
+  const amount = round2(parseStrictNumber(data.amount, 'Montant de la charge', { gtZero: true }));
+  const rawPaid =
+    data.paidAmount === '' || data.paidAmount === undefined || data.paidAmount === null
+      ? amount
+      : round2(parseStrictNumber(data.paidAmount, 'Montant réglé', { min: 0 }));
+  if (rawPaid > amount + EPS) fail('Le montant réglé ne peut pas dépasser le montant total de la charge.');
+  const paidAmount = Math.min(amount, rawPaid);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(data.date || '')) ? String(data.date) : isoDay();
+  const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(data.dueDate || '')) ? String(data.dueDate) : '';
+  const alloc = normalizeExpenseAllocation({
+    allocationScope: data.allocationScope,
+    productId: data.productId,
+    productIds: data.productIds,
+  });
+  const number = nextLocalSequence(ws, 'CHG');
+  const id = sanitizeId(uid());
+
+  ws.expenses.push({
+    id,
+    number,
+    title,
+    category: cleanStr(data.category, 80) || 'Autre',
+    supplier: cleanStr(data.supplier, 140),
+    amount,
+    paidAmount,
+    date,
+    dueDate,
+    paymentMethod: cleanStr(data.paymentMethod, 60) || 'Espèces',
+    status: computeExpenseStatus(amount, paidAmount),
+    allocationScope: alloc.allocationScope,
+    productId: alloc.productId,
+    productIds: alloc.productIds,
+    projectId: cleanStr(data.projectId, 128) || undefined,
+    notes: cleanStr(data.notes, 800),
+    createdDay: isoDay(),
+  });
+  appendAuditEntry(ws, member, 'création', 'charges', `${number} · ${title}`, `${amount}`);
+  persistRawWorkspace(ws);
+  return id;
+}
+
+export async function updateExpense(
+  member: MemberRecord,
+  id: string,
+  patch: Partial<{
+    title: string;
+    category: string;
+    supplier: string;
+    amount: unknown;
+    paidAmount: unknown;
+    date: string;
+    dueDate: string;
+    paymentMethod: string;
+    allocationScope: ExpenseAllocationScope;
+    productId: string;
+    productIds: string[];
+    projectId: string;
+    notes: string;
+  }>
+) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const idx = ws.expenses.findIndex((e) => e.id === id);
+  if (idx < 0) fail('Charge introuvable.');
+  const cur = ws.expenses[idx];
+
+  const amount = patch.amount !== undefined ? round2(parseStrictNumber(patch.amount, 'Montant', { gtZero: true })) : cur.amount;
+  const rawPaid =
+    patch.paidAmount !== undefined
+      ? round2(parseStrictNumber(patch.paidAmount, 'Montant réglé', { min: 0 }))
+      : cur.paidAmount;
+  if (rawPaid > amount + EPS) fail('Le montant réglé dépasse le montant total.');
+  const paidAmount = Math.min(amount, rawPaid);
+
+  const allocUpdated =
+    patch.allocationScope !== undefined || patch.productId !== undefined || patch.productIds !== undefined
+      ? normalizeExpenseAllocation({
+          allocationScope: patch.allocationScope,
+          productId: patch.productId,
+          productIds: patch.productIds,
+        })
+      : {
+          allocationScope: cur.allocationScope,
+          productId: cur.productId,
+          productIds: cur.productIds,
+        };
+
+  const next: ExpenseRecord = {
+    ...cur,
+    title: patch.title !== undefined ? requireText(patch.title, 'Libellé obligatoire.', 180) : cur.title,
+    category: patch.category !== undefined ? cleanStr(patch.category, 80) || 'Autre' : cur.category,
+    supplier: patch.supplier !== undefined ? cleanStr(patch.supplier, 140) : cur.supplier,
+    amount,
+    paidAmount,
+    date: patch.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(patch.date) ? patch.date : cur.date,
+    dueDate: patch.dueDate !== undefined ? cleanStr(patch.dueDate, 10) : cur.dueDate,
+    paymentMethod: patch.paymentMethod !== undefined ? cleanStr(patch.paymentMethod, 60) || 'Espèces' : cur.paymentMethod,
+    allocationScope: allocUpdated.allocationScope,
+    productId: allocUpdated.productId,
+    productIds: allocUpdated.productIds,
+    projectId: patch.projectId !== undefined ? cleanStr(patch.projectId, 128) || undefined : cur.projectId,
+    notes: patch.notes !== undefined ? cleanStr(patch.notes, 800) : cur.notes,
+    status: computeExpenseStatus(amount, paidAmount),
+  };
+  ws.expenses[idx] = next;
+  appendAuditEntry(ws, member, 'modification', 'charges', `${next.number} · ${next.title}`);
+  persistRawWorkspace(ws);
+}
+
+export async function payExpense(member: MemberRecord, id: string, addAmountRaw: unknown, paymentMethod?: string) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const idx = ws.expenses.findIndex((e) => e.id === id);
+  if (idx < 0) fail('Charge introuvable.');
+  const cur = ws.expenses[idx];
+  const remaining = round2(Math.max(0, cur.amount - cur.paidAmount));
+  if (remaining <= EPS) fail('Cette charge est déjà entièrement réglée.');
+  const addAmount = round2(parseStrictNumber(addAmountRaw, 'Montant du règlement', { gtZero: true }));
+  if (addAmount > remaining + EPS) fail(`Le règlement dépasse le reste à payer (${remaining}).`);
+  const nextPaid = Math.min(cur.amount, round2(cur.paidAmount + addAmount));
+  ws.expenses[idx] = {
+    ...cur,
+    paidAmount: nextPaid,
+    paymentMethod: cleanStr(paymentMethod, 60) || cur.paymentMethod || 'Espèces',
+    status: computeExpenseStatus(cur.amount, nextPaid),
+  };
+  appendAuditEntry(ws, member, 'règlement', 'charges', `${cur.number} · ${cur.title}`, `+${addAmount}`);
+  persistRawWorkspace(ws);
+}
+
+export async function deleteExpense(member: MemberRecord, id: string) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const target = ws.expenses.find((e) => e.id === id);
+  if (!target) fail('Charge introuvable.');
+  ws.expenses = ws.expenses.filter((e) => e.id !== id);
+  appendAuditEntry(ws, member, 'suppression', 'charges', `${target.number} · ${target.title}`);
+  persistRawWorkspace(ws);
+}
+
+export async function createDebt(
+  member: MemberRecord,
+  data: {
+    creditor: string;
+    kind: DebtKind;
+    principal: unknown;
+    paidAmount?: unknown;
+    date?: string;
+    dueDate?: string;
+    paymentMethod?: string;
+    notes?: string;
+  }
+) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const creditor = requireText(data.creditor, 'Créancier / organisme obligatoire.', 160);
+  const principal = round2(parseStrictNumber(data.principal, 'Montant principal', { gtZero: true }));
+  const rawPaid =
+    data.paidAmount === '' || data.paidAmount === undefined || data.paidAmount === null
+      ? 0
+      : round2(parseStrictNumber(data.paidAmount, 'Montant déjà remboursé', { min: 0 }));
+  if (rawPaid > principal + EPS) fail('Le montant remboursé ne peut pas dépasser le principal.');
+  const paidAmount = Math.min(principal, rawPaid);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(data.date || '')) ? String(data.date) : isoDay();
+  const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(data.dueDate || '')) ? String(data.dueDate) : '';
+  const number = nextLocalSequence(ws, 'DET');
+  const id = sanitizeId(uid());
+
+  ws.debts.push({
+    id,
+    number,
+    creditor,
+    kind: (['fournisseur', 'emprunt', 'fiscal_social', 'autre'].includes(data.kind) ? data.kind : 'fournisseur') as DebtKind,
+    principal,
+    paidAmount,
+    date,
+    dueDate,
+    status: computeDebtStatus(principal, paidAmount, dueDate),
+    paymentMethod: cleanStr(data.paymentMethod, 60) || 'Virement',
+    notes: cleanStr(data.notes, 800),
+    createdDay: isoDay(),
+  });
+  appendAuditEntry(ws, member, 'création', 'dettes', `${number} · ${creditor}`, `${principal}`);
+  persistRawWorkspace(ws);
+  return id;
+}
+
+export async function payDebt(member: MemberRecord, id: string, addAmountRaw: unknown, paymentMethod?: string) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const idx = ws.debts.findIndex((d) => d.id === id);
+  if (idx < 0) fail('Dette introuvable.');
+  const cur = ws.debts[idx];
+  const remaining = round2(Math.max(0, cur.principal - cur.paidAmount));
+  if (remaining <= EPS) fail('Cette dette est déjà soldée.');
+  const addAmount = round2(parseStrictNumber(addAmountRaw, 'Montant remboursé', { gtZero: true }));
+  if (addAmount > remaining + EPS) fail(`Le remboursement dépasse le solde restant (${remaining}).`);
+  const nextPaid = Math.min(cur.principal, round2(cur.paidAmount + addAmount));
+  ws.debts[idx] = {
+    ...cur,
+    paidAmount: nextPaid,
+    paymentMethod: cleanStr(paymentMethod, 60) || cur.paymentMethod || 'Virement',
+    status: computeDebtStatus(cur.principal, nextPaid, cur.dueDate),
+  };
+  appendAuditEntry(ws, member, 'remboursement', 'dettes', `${cur.number} · ${cur.creditor}`, `+${addAmount}`);
+  persistRawWorkspace(ws);
+}
+
+export async function deleteDebt(member: MemberRecord, id: string) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const target = ws.debts.find((d) => d.id === id);
+  if (!target) fail('Dette introuvable.');
+  ws.debts = ws.debts.filter((d) => d.id !== id);
+  appendAuditEntry(ws, member, 'suppression', 'dettes', `${target.number} · ${target.creditor}`);
+  persistRawWorkspace(ws);
+}
+
+export async function createTreasuryMovement(
+  member: MemberRecord,
+  data: {
+    kind: 'entrée' | 'sortie';
+    label: string;
+    category?: string;
+    amount: unknown;
+    date?: string;
+    account?: string;
+    reference?: string;
+    notes?: string;
+  }
+) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const label = requireText(data.label, 'Libellé du mouvement obligatoire.', 180);
+  const amount = round2(parseStrictNumber(data.amount, 'Montant', { gtZero: true }));
+  const kind = data.kind === 'sortie' ? 'sortie' : 'entrée';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(data.date || '')) ? String(data.date) : isoDay();
+  const number = nextLocalSequence(ws, 'TRS');
+  const id = sanitizeId(uid());
+
+  ws.treasury.push({
+    id,
+    number,
+    kind,
+    label,
+    category: cleanStr(data.category, 80) || (kind === 'entrée' ? 'Apport / Solde initial' : 'Retrait / Décaissement'),
+    amount,
+    date,
+    account: cleanStr(data.account, 60) || 'Espèces',
+    reference: cleanStr(data.reference, 100),
+    notes: cleanStr(data.notes, 800),
+    createdDay: isoDay(),
+  });
+  appendAuditEntry(ws, member, `trésorerie (${kind})`, 'trésorerie', `${number} · ${label}`, `${amount}`);
+  persistRawWorkspace(ws);
+  return id;
+}
+
+export async function deleteTreasuryMovement(member: MemberRecord, id: string) {
+  assertRole(member, 'finance', 'w');
+  const ws = readRawWorkspace();
+  const target = ws.treasury.find((m) => m.id === id);
+  if (!target) fail('Mouvement introuvable.');
+  ws.treasury = ws.treasury.filter((m) => m.id !== id);
+  appendAuditEntry(ws, member, 'suppression', 'trésorerie', `${target.number} · ${target.label}`);
+  persistRawWorkspace(ws);
+}
+
+// ---------- Idempotent Demo Seed & Clean Demo Removal ----------
 export async function seedDemoWorkspace(member: MemberRecord, _state: WorkspaceState) {
   assertRole(member, 'admin', 'w');
   const ws = readRawWorkspace();
-  const alreadySeeded = ws.products.some((p) => p.identifiant === 'APP-STOCK');
+  const alreadySeeded =
+    ws.products.some((p) => p.identifiant === 'APP-STOCK' || p.id === 'demo-prod-stock') ||
+    ws.clients.some((c) => c.id === 'demo-cli-ravo');
   if (alreadySeeded) fail('Les données de démonstration (« [Démo] ») sont déjà présentes.');
 
   const now = new Date();
@@ -1752,6 +2358,7 @@ export async function seedDemoWorkspace(member: MemberRecord, _state: WorkspaceS
   const c2Id = sanitizeId('demo-cli-part');
   const p1Id = sanitizeId('demo-prod-stock');
   const p2Id = sanitizeId('demo-prod-custom');
+  const p3Id = sanitizeId('demo-prod-pos');
   const q1Id = sanitizeId('demo-quote-1');
   const o1Id = sanitizeId('demo-order-1');
   const i1Id = sanitizeId('demo-inv-1');
@@ -1763,7 +2370,7 @@ export async function seedDemoWorkspace(member: MemberRecord, _state: WorkspaceS
 
   const lines1: DocumentLine[] = [
     { productId: p1Id, designation: '[Démo] Gestion de stock', qty: 1, price: 350000, discount: 0, total: 350000 },
-    { productId: null, designation: 'Formation (démo)', qty: 1, price: 150000, discount: 0, total: 150000 },
+    { productId: p3Id, designation: '[Démo] Caisse Mobile Pro', qty: 1, price: 250000, discount: 0, total: 250000 },
   ];
 
   if (!ws.config.name) {
@@ -1786,14 +2393,21 @@ export async function seedDemoWorkspace(member: MemberRecord, _state: WorkspaceS
   );
   ws.products.push(
     {
-      id: p1Id, identifiant: 'APP-STOCK', name: '[Démo] Gestion de stock', type: 'standard', category: 'Gestion',
+      id: p1Id, identifiant: 'APP-STOCK', name: '[Démo] Gestion de stock', type: 'standard', category: 'Gestion', icon: 'boxes',
       price: 350000, licenseType: 'annual', duration: '12 mois', currentVersion: '1.2.0', downloadUrl: '',
       cloudEnabled: true, workspaceEnabled: false, collaborationEnabled: false, maxUsers: 1, maxDevices: 3,
       description: 'Application standard de démonstration (règles V3 individuelles).',
       status: 'actif', createdDay: ago(60),
     },
     {
-      id: p2Id, identifiant: 'SUR-MESURE', name: '[Démo] Application sur mesure', type: 'sur mesure', category: 'Développement',
+      id: p3Id, identifiant: 'APP-CAISSE', name: '[Démo] Caisse Mobile Pro', type: 'standard', category: 'Caisse', icon: 'shopping-bag',
+      price: 250000, licenseType: 'annual', duration: '12 mois', currentVersion: '2.0.0', downloadUrl: '',
+      cloudEnabled: true, workspaceEnabled: true, collaborationEnabled: true, maxUsers: 5, maxDevices: 5,
+      description: 'Application caisse et facturation multi-postes de démonstration.',
+      status: 'actif', createdDay: ago(55),
+    },
+    {
+      id: p2Id, identifiant: 'SUR-MESURE', name: '[Démo] Application sur mesure', type: 'sur mesure', category: 'Développement', icon: 'code',
       price: 0, licenseType: '', duration: '', currentVersion: '', downloadUrl: '',
       cloudEnabled: false, workspaceEnabled: false, collaborationEnabled: false, maxUsers: 1, maxDevices: 3,
       description: 'Prestation sur mesure.', status: 'actif', createdDay: ago(60),
@@ -1808,45 +2422,176 @@ export async function seedDemoWorkspace(member: MemberRecord, _state: WorkspaceS
   ws.quotes.push({
     id: q1Id, number: 'DEV-DEMO-01', clientId: c1Id, status: 'accepté', revisions: 0, validUntil: ahead(15),
     paymentTerms: 'Acompte 30 % à la commande, solde à la livraison.', notes: 'Démo',
-    depositPct: 30, globalDiscount: 0, taxRate: 0, taxAmount: 0, subtotal: 500000, discount: 0, total: 500000,
+    depositPct: 30, globalDiscount: 0, taxRate: 0, taxAmount: 0, subtotal: 600000, discount: 0, total: 600000,
     lines: lines1, createdDay: ago(44),
   });
   ws.orders.push({
     id: o1Id, number: 'CMD-DEMO-01', quoteId: q1Id, quoteNumber: 'DEV-DEMO-01', clientId: c1Id, status: 'en production',
-    depositPct: 30, globalDiscount: 0, taxRate: 0, taxAmount: 0, subtotal: 500000, discount: 0, total: 500000,
+    depositPct: 30, globalDiscount: 0, taxRate: 0, taxAmount: 0, subtotal: 600000, discount: 0, total: 600000,
     lines: lines1, createdDay: ago(43),
   });
   ws.invoices.push(
     {
-      id: i1Id, number: 'FAC-DEMO-01', orderId: o1Id, clientId: c1Id, type: 'acompte', amount: 150000,
+      id: i1Id, number: 'FAC-DEMO-01', orderId: o1Id, clientId: c1Id, type: 'acompte', amount: 180000,
       issuedAt: ago(43), dueDate: ago(30), status: 'émise', note: 'Acompte 30 %', linesSnapshot: lines1,
     },
     {
-      id: i2Id, number: 'FAC-DEMO-02', orderId: o1Id, clientId: c1Id, type: 'solde', amount: 350000,
+      id: i2Id, number: 'FAC-DEMO-02', orderId: o1Id, clientId: c1Id, type: 'solde', amount: 420000,
       issuedAt: ago(5), dueDate: ago(1), status: 'émise', note: 'Solde (échu pour démo alerte)', linesSnapshot: lines1,
     }
   );
   ws.payments.push(
     {
-      id: pay1Id, number: 'PAY-DEMO-01', invoiceId: i1Id, clientId: c1Id, amount: 150000, method: 'MVola',
+      id: pay1Id, number: 'PAY-DEMO-01', invoiceId: i1Id, clientId: c1Id, amount: 180000, method: 'MVola',
       reference: 'DEMO-MVOLA-001', proof: 'Capture démo', status: 'confirmé', createdDay: ago(42),
       confirmedAt: ago(42), confirmedBy: actorUid(member), rejectReason: '',
     },
     {
-      id: pay2Id, number: 'PAY-DEMO-02', invoiceId: i2Id, clientId: c1Id, amount: 175000, method: 'MVola',
+      id: pay2Id, number: 'PAY-DEMO-02', invoiceId: i2Id, clientId: c1Id, amount: 200000, method: 'MVola',
       reference: 'DEMO-MVOLA-002', proof: 'En attente de vérification', status: 'en attente', createdDay: isoDay(),
       confirmedAt: '', confirmedBy: '', rejectReason: '',
     }
   );
   ws.projects.push({
     id: pr1Id, number: 'PRJ-DEMO-01', name: '[Démo] Gestion de stock — Ravo', personal: false, clientId: c1Id, orderId: o1Id,
+    productId: p1Id, productCode: 'APP-STOCK',
     stage: 'Conception', deadline: ahead(45), assignee: member.name, notes: 'Démo Circuit B avec acompte confirmé.',
     history: [{ at: ago(38), stage: 'Analyse', comment: 'Démo' }, { at: ago(3), stage: 'Conception', comment: 'Acompte confirmé' }],
     createdDay: ago(38),
   });
 
-  appendAuditEntry(ws, member, 'démonstration', 'système', 'Données [Démo] chargées');
+  ws.expenses = ws.expenses || [];
+  ws.expenses.push(
+    {
+      id: sanitizeId('demo-exp-ads-stock'),
+      number: 'CHG-DEMO-01',
+      title: '[Démo] Campagne Meta Ads — APP-STOCK',
+      category: 'Marketing & Acquisition',
+      supplier: 'Meta Platforms',
+      amount: 85000,
+      paidAmount: 85000,
+      date: ago(12),
+      dueDate: '',
+      paymentMethod: 'MVola',
+      status: 'payée',
+      allocationScope: 'single',
+      productId: p1Id,
+      productIds: [p1Id],
+      notes: 'Publicité sponsorisée ciblant une seule application.',
+      createdDay: ago(12),
+    },
+    {
+      id: sanitizeId('demo-exp-cf-all'),
+      number: 'CHG-DEMO-02',
+      title: '[Démo] Hébergement Cloudflare Workers et D1',
+      category: 'Infrastructure & Cloud',
+      supplier: 'Cloudflare',
+      amount: 60000,
+      paidAmount: 60000,
+      date: ago(6),
+      dueDate: '',
+      paymentMethod: 'Virement',
+      status: 'payée',
+      allocationScope: 'all',
+      notes: 'Charge partagée automatiquement sur toutes les applications actives.',
+      createdDay: ago(6),
+    },
+    {
+      id: sanitizeId('demo-exp-ads-pos'),
+      number: 'CHG-DEMO-03',
+      title: '[Démo] Publicité Google Ads — APP-CAISSE',
+      category: 'Marketing & Acquisition',
+      supplier: 'Google Ads',
+      amount: 45000,
+      paidAmount: 15000,
+      date: ago(3),
+      dueDate: ahead(14),
+      paymentMethod: 'MVola',
+      status: 'partielle',
+      allocationScope: 'single',
+      productId: p3Id,
+      productIds: [p3Id],
+      notes: 'Campagne acquisition partiellement réglée (reste dû suivi dans Dettes).',
+      createdDay: ago(3),
+    }
+  );
+
+  ws.debts = ws.debts || [];
+  ws.debts.push({
+    id: sanitizeId('demo-debt-1'),
+    number: 'DET-DEMO-01',
+    creditor: '[Démo] Fournisseur matériel studio',
+    kind: 'fournisseur',
+    principal: 120000,
+    paidAmount: 30000,
+    date: ago(20),
+    dueDate: ahead(25),
+    status: 'en cours',
+    paymentMethod: 'Virement',
+    notes: 'Engagement de démonstration (effaçable en 1 clic).',
+    createdDay: ago(20),
+  });
+
+  ws.treasury = ws.treasury || [];
+  ws.treasury.push({
+    id: sanitizeId('demo-trs-1'),
+    number: 'TRS-DEMO-01',
+    kind: 'entrée',
+    label: '[Démo] Solde initial caisse MVola',
+    category: 'Apport / Solde initial',
+    amount: 450000,
+    date: ago(45),
+    account: 'MVola',
+    reference: 'INIT-DEMO',
+    notes: 'Fond de caisse de démonstration.',
+    createdDay: ago(45),
+  });
+
+  appendAuditEntry(ws, member, 'démonstration', 'système', 'Données [Démo] chargées (Apps, Finance, Ventes)');
   persistRawWorkspace(ws);
+}
+
+export async function clearDemoWorkspace(member: MemberRecord): Promise<number> {
+  assertRole(member, 'admin', 'w');
+  const ws = readRawWorkspace();
+  let removed = 0;
+
+  const filterOut = <T>(arr: T[] | undefined): T[] => {
+    if (!arr?.length) return [];
+    const kept: T[] = [];
+    for (const item of arr) {
+      if (isDemoEntry(item as Parameters<typeof isDemoEntry>[0])) {
+        removed += 1;
+      } else {
+        kept.push(item);
+      }
+    }
+    return kept;
+  };
+
+  ws.clients = filterOut(ws.clients);
+  ws.leads = filterOut(ws.leads);
+  ws.products = filterOut(ws.products);
+  ws.quotes = filterOut(ws.quotes);
+  ws.orders = filterOut(ws.orders);
+  ws.invoices = filterOut(ws.invoices);
+  ws.credits = filterOut(ws.credits);
+  ws.payments = filterOut(ws.payments);
+  ws.projects = filterOut(ws.projects);
+  ws.licenses = filterOut(ws.licenses);
+  ws.operations = filterOut(ws.operations);
+  ws.blueprints = filterOut(ws.blueprints);
+  ws.expenses = filterOut(ws.expenses);
+  ws.debts = filterOut(ws.debts);
+  ws.treasury = filterOut(ws.treasury);
+
+  if (ws.config?.name && ws.config.name.includes('(démo)')) {
+    ws.config = { ...ws.config, name: DISPLAY_APP_NAME };
+  }
+
+  appendAuditEntry(ws, member, 'suppression démo', 'système', `${removed} élément(s) [Démo] effacé(s)`);
+  persistRawWorkspace(ws);
+  return removed;
 }
 
 // ---------- Migration / JSON Backup Import (Local-First Merge) ----------
@@ -1926,6 +2671,7 @@ export async function importBackupToWorkspace(member: MemberRecord, backup: Vali
       name: cleanStr(p.name || 'Produit', 160),
       type: PRODUCT_TYPES.includes(p.type as ProductType) ? (p.type as ProductType) : 'standard',
       category: cleanStr(p.category, 80),
+      icon: cleanStr((p as { icon?: string }).icon, 40) || undefined,
       price: Math.max(0, round2(Number(p.price) || 0)),
       licenseType: cleanStr(p.licenseType, 40),
       duration: cleanStr(p.duration, 60),
@@ -2062,6 +2808,8 @@ export async function importBackupToWorkspace(member: MemberRecord, backup: Vali
       personal: Boolean(pr.personal),
       clientId: cleanStr(pr.clientId, 128),
       orderId: cleanStr(pr.orderId, 128),
+      productId: cleanStr((pr as { productId?: string }).productId, 128),
+      productCode: cleanStr((pr as { productCode?: string }).productCode, 60),
       stage: PROJECT_STAGES.includes(pr.stage as ProjectStage) ? (pr.stage as ProjectStage) : 'Analyse',
       deadline: cleanStr(pr.deadline, 10),
       assignee: cleanStr(pr.assignee, 120),
@@ -2130,6 +2878,80 @@ export async function importBackupToWorkspace(member: MemberRecord, backup: Vali
     };
   });
 
+  const importedExpenses: ExpenseRecord[] = (backup.expenses || []).map((e) => {
+    count++;
+    const amt = Math.max(0, round2(Number(e.amount) || 0));
+    const paid = Math.min(amt, Math.max(0, round2(Number(e.paidAmount ?? amt) || 0)));
+    const pid = cleanStr(e.productId, 128) || undefined;
+    const rawIds = Array.isArray((e as { productIds?: unknown }).productIds)
+      ? Array.from(new Set(((e as { productIds?: unknown[] }).productIds || []).map((x) => cleanStr(x, 128)).filter(Boolean)))
+      : undefined;
+    const rawScope = String((e as { allocationScope?: unknown }).allocationScope || '');
+    const allocationScope: ExpenseAllocationScope =
+      rawScope === 'all' || rawScope === 'selected' || rawScope === 'single' || rawScope === 'none'
+        ? (rawScope as ExpenseAllocationScope)
+        : pid
+          ? 'single'
+          : 'none';
+    return {
+      id: sanitizeId(String(e.id || uid())),
+      number: cleanStr(e.number || 'CHG-IMP', 40),
+      title: cleanStr(e.title || 'Charge importée', 180),
+      category: cleanStr(e.category || 'Autre', 80),
+      supplier: cleanStr(e.supplier, 140),
+      amount: amt,
+      paidAmount: paid,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(e.date || '')) ? String(e.date).slice(0, 10) : isoDay(),
+      dueDate: cleanStr(e.dueDate, 10),
+      paymentMethod: cleanStr(e.paymentMethod || 'Espèces', 60),
+      status: computeExpenseStatus(amt, paid),
+      allocationScope,
+      productId: allocationScope === 'single' ? pid : undefined,
+      productIds: allocationScope === 'selected' ? rawIds : allocationScope === 'single' && pid ? [pid] : undefined,
+      projectId: cleanStr(e.projectId, 128) || undefined,
+      notes: cleanStr(e.notes, 800),
+      createdDay: /^\d{4}-\d{2}-\d{2}$/.test(String(e.createdDay || '')) ? String(e.createdDay).slice(0, 10) : isoDay(),
+    };
+  });
+
+  const importedDebts: DebtRecord[] = (backup.debts || []).map((d) => {
+    count++;
+    const principal = Math.max(0, round2(Number(d.principal) || 0));
+    const paid = Math.min(principal, Math.max(0, round2(Number(d.paidAmount) || 0)));
+    const dueDate = cleanStr(d.dueDate, 10);
+    return {
+      id: sanitizeId(String(d.id || uid())),
+      number: cleanStr(d.number || 'DET-IMP', 40),
+      creditor: cleanStr(d.creditor || 'Créancier', 160),
+      kind: (['fournisseur', 'emprunt', 'fiscal_social', 'autre'].includes(String(d.kind)) ? String(d.kind) : 'fournisseur') as DebtKind,
+      principal,
+      paidAmount: paid,
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || '')) ? String(d.date).slice(0, 10) : isoDay(),
+      dueDate,
+      status: computeDebtStatus(principal, paid, dueDate),
+      paymentMethod: cleanStr(d.paymentMethod || 'Virement', 60),
+      notes: cleanStr(d.notes, 800),
+      createdDay: /^\d{4}-\d{2}-\d{2}$/.test(String(d.createdDay || '')) ? String(d.createdDay).slice(0, 10) : isoDay(),
+    };
+  });
+
+  const importedTreasury: TreasuryMovement[] = (backup.treasury || []).map((m) => {
+    count++;
+    return {
+      id: sanitizeId(String(m.id || uid())),
+      number: cleanStr(m.number || 'TRS-IMP', 40),
+      kind: m.kind === 'sortie' ? 'sortie' : 'entrée',
+      label: cleanStr(m.label || 'Mouvement', 180),
+      category: cleanStr(m.category || 'Autre', 80),
+      amount: Math.max(0, round2(Number(m.amount) || 0)),
+      date: /^\d{4}-\d{2}-\d{2}$/.test(String(m.date || '')) ? String(m.date).slice(0, 10) : isoDay(),
+      account: cleanStr(m.account || 'Espèces', 60),
+      reference: cleanStr(m.reference, 100),
+      notes: cleanStr(m.notes, 800),
+      createdDay: /^\d{4}-\d{2}-\d{2}$/.test(String(m.createdDay || '')) ? String(m.createdDay).slice(0, 10) : isoDay(),
+    };
+  });
+
   ws.config = { ...defaultCompanyConfig(), ...backup.company };
   ws.clients = upsertById(ws.clients, importedClients);
   ws.leads = upsertById(ws.leads, importedLeads);
@@ -2142,6 +2964,9 @@ export async function importBackupToWorkspace(member: MemberRecord, backup: Vali
   ws.projects = upsertById(ws.projects, importedProjects);
   ws.licenses = upsertById(ws.licenses, importedLicenses);
   ws.blueprints = upsertById(ws.blueprints, importedBlueprints);
+  ws.expenses = upsertById(ws.expenses || [], importedExpenses);
+  ws.debts = upsertById(ws.debts || [], importedDebts);
+  ws.treasury = upsertById(ws.treasury || [], importedTreasury);
   for (const [k, v] of Object.entries(backup.counters)) {
     const safeKey = sanitizeId(k);
     ws.counters[safeKey] = Math.max(Number(ws.counters[safeKey]) || 0, Number(v) || 0);

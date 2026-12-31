@@ -587,8 +587,8 @@ function LeadFormModal({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Nom du contact *"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Entreprise"><Input value={f.company} onChange={(e) => setF({ ...f, company: e.target.value })} /></Field>
-          <Field label="E-mail"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-          <Field label="Téléphone"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label="E-mail (optionnel)"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field label="Téléphone (optionnel)"><Input placeholder="Optionnel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
           <Field label="Source"><Input placeholder="Facebook, bouche-à-oreille…" value={f.source} onChange={(e) => setF({ ...f, source: e.target.value })} /></Field>
           <Field label="Valeur estimée"><Input type="number" min="0" step="any" value={f.estimatedValue} onChange={(e) => setF({ ...f, estimatedValue: e.target.value })} /></Field>
         </div>
@@ -641,8 +641,8 @@ function ClientFormModal({
           </Field>
           <Field label="Nom / Raison sociale *"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Contact"><Input value={f.contact} onChange={(e) => setF({ ...f, contact: e.target.value })} /></Field>
-          <Field label="E-mail"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-          <Field label="Téléphone"><Input value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
+          <Field label="E-mail (optionnel)"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+          <Field label="Téléphone (optionnel)"><Input placeholder="Optionnel" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} /></Field>
           <Field label="NIF"><Input value={f.nif} onChange={(e) => setF({ ...f, nif: e.target.value })} /></Field>
           <Field label="Numéro STAT"><Input value={f.stat} onChange={(e) => setF({ ...f, stat: e.target.value })} /></Field>
         </div>

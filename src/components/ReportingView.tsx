@@ -23,6 +23,7 @@ import {
 import {
   agingReceivables,
   buildCsv,
+  computeFinanceSummary,
   computeKpis,
   downloadTextFile,
   formatMoney,
@@ -36,13 +37,21 @@ import {
   pad2,
   round2,
 } from '../domain/domain';
-import type { WorkspaceState } from '../types';
-import { Button, SectionCard } from './ui';
+import type { RouteId, WorkspaceState } from '../types';
+import { Button, FormulaTooltip, KpiCard, SectionCard } from './ui';
 
 const PLAN_COLORS = ['#2563eb', '#10b981', '#8b5cf6', '#f59e0b', '#0ea5e9', '#ec4899'];
 const METHOD_COLORS = ['#059669', '#2563eb', '#7c3aed', '#d97706', '#0891b2', '#e11d48'];
 
-export function ReportingView({ state }: { state: WorkspaceState }) {
+export function ReportingView({
+  state,
+  onNavigate,
+  onSelectFinanceTab,
+}: {
+  state: WorkspaceState;
+  onNavigate?: (r: RouteId) => void;
+  onSelectFinanceTab?: (tab: 'resultat' | 'charges' | 'tresorerie' | 'creances_dettes') => void;
+}) {
   const cur = state.config.currency || 'Ar';
   const [periodFilter, setPeriodFilter] = useState<'1m' | '2m' | '3m' | '6m' | '12m' | '24m' | 'ytd' | 'all' | 'custom'>('12m');
   const [customStart, setCustomStart] = useState(isoDay().slice(0, 7));
@@ -133,6 +142,8 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
   );
   const periodCa = useMemo(() => round2(periodInvoices.reduce((s, i) => s + invoiceNet(state, i), 0)), [state, periodInvoices]);
   const periodEncaisse = useMemo(() => round2(periodPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0)), [periodPayments]);
+  const periodFin = useMemo(() => computeFinanceSummary(state, rangeBounds), [state, rangeBounds]);
+  const globalFin = useMemo(() => computeFinanceSummary(state), [state]);
   const aging = useMemo(() => agingReceivables(state), [state]);
 
   const collectionRate = periodCa > 0 ? Math.min(100, Math.round((periodEncaisse / periodCa) * 100)) : 0;
@@ -254,7 +265,7 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Statistiques & Business Intelligence
+            Statistiques et Business Intelligence
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
             Analyse financière, recouvrement, pipeline commercial et parc licences AppForge V3
@@ -344,85 +355,175 @@ export function ReportingView({ state }: { state: WorkspaceState }) {
         </div>
       </div>
 
-      {/* Colorful Premium KPI Cards */}
+      {/* Clickable KPI Cards with Formula Tooltips */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="overflow-hidden rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/60 p-4 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-sky-950/30">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-blue-800 dark:text-blue-300">
-                {periodFilter === 'all' ? 'Chiffre d’affaires net' : 'CA net (période)'}
+        <div className="relative rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/90 via-white to-sky-50/60 transition-colors hover:border-blue-400 dark:border-blue-900/60 dark:from-blue-950/40 dark:via-slate-900 dark:to-sky-950/30">
+          <button
+            type="button"
+            onClick={() => onNavigate?.('ventes')}
+            className="block h-full w-full rounded-xl p-4 text-left"
+          >
+            <div className="flex items-start justify-between gap-2 pr-7">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-blue-800 dark:text-blue-300">
+                  {periodFilter === 'all' ? 'Chiffre d’affaires net' : 'CA net (période)'}
+                </div>
+                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
+                  {formatMoney(periodCa, cur)}
+                </div>
               </div>
-              <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {formatMoney(periodCa, cur)}
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+                <TrendingUp className="h-4 w-4" />
               </div>
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-              <TrendingUp className="h-4 w-4" />
+            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+              <span>Ventes du mois : {formatMoney(kpis.ventesMois, cur)}</span>
+              <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">{periodInvoices.length} fact. →</span>
             </div>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-            <span>Ventes du mois : {formatMoney(kpis.ventesMois, cur)}</span>
-            <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">{periodInvoices.length} fact.</span>
+          </button>
+          <div className="absolute top-2.5 right-2.5 z-10">
+            <FormulaTooltip
+              title="CA net (période)"
+              formula="CA net = Σ (Factures de la période − Avoirs associés)"
+              note="Cliquez sur la carte pour ouvrir Ventes et Facturation."
+            />
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/60 p-4 dark:border-emerald-900/60 dark:from-emerald-950/40 dark:via-slate-900 dark:to-teal-950/30">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
-                {periodFilter === 'all' ? 'Encaissements confirmés' : 'Encaissements (période)'}
+        <div className="relative rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/60 transition-colors hover:border-emerald-400 dark:border-emerald-900/60 dark:from-emerald-950/40 dark:via-slate-900 dark:to-teal-950/30">
+          <button
+            type="button"
+            onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('tresorerie') : onNavigate?.('ventes'))}
+            className="block h-full w-full rounded-xl p-4 text-left"
+          >
+            <div className="flex items-start justify-between gap-2 pr-7">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-emerald-800 dark:text-emerald-300">
+                  {periodFilter === 'all' ? 'Encaissements confirmés' : 'Encaissements (période)'}
+                </div>
+                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  {formatMoney(periodEncaisse, cur)}
+                </div>
               </div>
-              <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-emerald-700 dark:text-emerald-300">
-                {formatMoney(periodEncaisse, cur)}
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
+                <Wallet className="h-4 w-4" />
               </div>
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white">
-              <Wallet className="h-4 w-4" />
+            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+              <span>Taux de recouvrement</span>
+              <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">{collectionRate} % →</span>
             </div>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-            <span>Taux de recouvrement</span>
-            <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">{collectionRate} %</span>
+          </button>
+          <div className="absolute top-2.5 right-2.5 z-10">
+            <FormulaTooltip
+              title="Encaissements et Recouvrement"
+              formula="Taux = (Paiements confirmés ÷ CA facturé net) × 100"
+              note="Seuls les paiements au statut confirmé entrent en trésorerie."
+            />
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-violet-200/80 bg-gradient-to-br from-violet-50/90 via-white to-indigo-50/60 p-4 dark:border-violet-900/60 dark:from-violet-950/40 dark:via-slate-900 dark:to-indigo-950/30">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-violet-800 dark:text-violet-300">Pipeline prospects & conceptions</div>
-              <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-violet-800 dark:text-violet-200">
-                {formatMoney(pipelineValue, cur)}
+        <div className="relative rounded-xl border border-violet-200/80 bg-gradient-to-br from-violet-50/90 via-white to-indigo-50/60 transition-colors hover:border-violet-400 dark:border-violet-900/60 dark:from-violet-950/40 dark:via-slate-900 dark:to-indigo-950/30">
+          <button
+            type="button"
+            onClick={() => onNavigate?.('crm')}
+            className="block h-full w-full rounded-xl p-4 text-left"
+          >
+            <div className="flex items-start justify-between gap-2 pr-7">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-violet-800 dark:text-violet-300">Pipeline prospects et conceptions</div>
+                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-violet-800 dark:text-violet-200">
+                  {formatMoney(pipelineValue, cur)}
+                </div>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white">
+                <Layers className="h-4 w-4" />
               </div>
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white">
-              <Layers className="h-4 w-4" />
+            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+              <span>{state.blueprints.length} conception(s) guidée(s)</span>
+              <span className="font-mono font-semibold text-violet-700 dark:text-violet-300">Conv. {kpis.conversionRate} % →</span>
             </div>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-            <span>{state.blueprints.length} conception(s) guidée(s)</span>
-            <span className="font-mono font-semibold text-violet-700 dark:text-violet-300">Conv. {kpis.conversionRate} %</span>
+          </button>
+          <div className="absolute top-2.5 right-2.5 z-10">
+            <FormulaTooltip
+              title="Pipeline commercial"
+              formula="Pipeline = Σ Valeurs estimées des prospects ouverts ; Conv. = (Gagnés ÷ Total prospects) × 100"
+            />
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/60 p-4 dark:border-amber-900/60 dark:from-amber-950/40 dark:via-slate-900 dark:to-orange-950/30">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-amber-800 dark:text-amber-300">Parc Licences AppForge V3</div>
-              <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-amber-800 dark:text-amber-200">
-                {kpis.licencesActives} actives
+        <div className="relative rounded-xl border border-amber-200/80 bg-gradient-to-br from-amber-50/90 via-white to-orange-50/60 transition-colors hover:border-amber-400 dark:border-amber-900/60 dark:from-amber-950/40 dark:via-slate-900 dark:to-orange-950/30">
+          <button
+            type="button"
+            onClick={() => onNavigate?.('licences')}
+            className="block h-full w-full rounded-xl p-4 text-left"
+          >
+            <div className="flex items-start justify-between gap-2 pr-7">
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-amber-800 dark:text-amber-300">Parc Licences AppForge V3</div>
+                <div className="mt-1.5 font-mono text-xl font-bold tabular-nums text-amber-800 dark:text-amber-200">
+                  {kpis.licencesActives} actives
+                </div>
+              </div>
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
+                <KeyRound className="h-4 w-4" />
               </div>
             </div>
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-600 text-white">
-              <KeyRound className="h-4 w-4" />
+            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
+              <span>{kpis.licencesCollab} collaboratives</span>
+              <span className="font-mono font-semibold text-amber-700 dark:text-amber-300">
+                {kpis.licencesExpirant} exp. (30 j) →
+              </span>
             </div>
-          </div>
-          <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400">
-            <span>{kpis.licencesCollab} collaboratives</span>
-            <span className="font-mono font-semibold text-amber-700 dark:text-amber-300">
-              {kpis.licencesExpirant} exp. (30 j)
-            </span>
+          </button>
+          <div className="absolute top-2.5 right-2.5 z-10">
+            <FormulaTooltip
+              title="Parc Licences V3"
+              formula="Compte des licences au statut active · Alerte sur expirations ≤ 30 jours"
+            />
           </div>
         </div>
+      </div>
+
+      {/* Finance & Operating Result Strip (all clickable + formulas) */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <KpiCard
+          label="Charges (période)"
+          value={formatMoney(periodFin.chargesTotales, cur)}
+          sub={`Payées : ${formatMoney(periodFin.chargesPayees, cur)}`}
+          tone={periodFin.chargesAPayer > 0 ? 'warn' : 'bad'}
+          formula="Charges = Σ Dépenses engagées sur la période (directes + partagées)"
+          clickHint="Charges →"
+          onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('charges') : onNavigate?.('finance'))}
+        />
+        <KpiCard
+          label="Résultat net (période)"
+          value={formatMoney(periodFin.resultatExploitation, cur)}
+          sub={`Marge nette : ${periodFin.margeNettePct} %`}
+          tone={periodFin.resultatExploitation >= 0 ? 'ok' : 'bad'}
+          formula="Résultat net = CA facturé net − Charges ; Marge = (Résultat ÷ CA) × 100"
+          clickHint="Résultat →"
+          onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('resultat') : onNavigate?.('finance'))}
+        />
+        <KpiCard
+          label="Trésorerie globale"
+          value={formatMoney(globalFin.tresorerieTotale, cur)}
+          sub={`Situation nette : ${formatMoney(globalFin.situationNetteCourante, cur)}`}
+          tone={globalFin.tresorerieTotale >= 0 ? 'ok' : 'bad'}
+          formula="Tréso = Encaissements + Entrées caisse − Charges payées − Dettes payées − Sorties"
+          clickHint="Trésorerie →"
+          onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('tresorerie') : onNavigate?.('finance'))}
+        />
+        <KpiCard
+          label="Dettes et charges à payer"
+          value={formatMoney(globalFin.dettesTotales, cur)}
+          sub={`Créances clients : ${formatMoney(globalFin.creancesClients, cur)}`}
+          tone={globalFin.dettesTotales > 0 ? 'warn' : 'neutral'}
+          formula="Dettes = Σ Reste sur charges non soldées + Σ Reste sur emprunts/fournisseurs"
+          clickHint="Créances →"
+          onClick={() => (onSelectFinanceTab ? onSelectFinanceTab('creances_dettes') : onNavigate?.('finance'))}
+        />
       </div>
 
       {/* Main Analytics Row: Revenue Area Chart + Licenses Donut */}

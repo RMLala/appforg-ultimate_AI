@@ -80,13 +80,15 @@ export function ActivationScreen({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4 text-slate-100">
-      <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl sm:p-8">
+    <div className="pt-safe pb-safe flex min-h-dvh items-center justify-center bg-slate-950 p-3 sm:p-4 text-slate-100">
+      <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-2xl sm:p-8">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 font-mono text-sm font-bold text-white">
-              AF
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt={DISPLAY_APP_NAME}
+              className="h-12 w-12 shrink-0 rounded-xl border border-slate-700 object-cover shadow-md"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-base font-bold text-white sm:text-lg">{DISPLAY_APP_NAME}</h1>

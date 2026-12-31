@@ -4,6 +4,7 @@ import { Download, ExternalLink, Flame, FolderOpen, HardDrive, LogIn, LogOut, Pl
 import {
   can,
   CANONICAL_PRODUCT_ID,
+  countDemoRecords,
   dateTimeFr,
   DISPLAY_APP_NAME,
   downloadTextFile,
@@ -43,10 +44,12 @@ import {
   FIREBASE_PROJECT_ID,
   testConnection,
 } from '../lib/firebase';
-import type { CompanyConfig, MemberRecord, Role, UserAppearancePref, WorkspaceState } from '../types';
+import type { CompanyConfig, MemberRecord, Role, RouteId, UserAppearancePref, WorkspaceState } from '../types';
 import type { AppLockMeta } from '../lib/appLock';
 import { AppLockSettingsCard } from './AppLockSettingsCard';
 import { AppearanceControls } from './AppearancePanel';
+import { AuditView } from './AuditView';
+import { GuideView } from './GuideView';
 import {
   Button,
   ConfirmModal,
@@ -59,11 +62,13 @@ import {
   Textarea,
 } from './ui';
 
-type AdminTab = 'entreprise' | 'securite' | 'apparence' | 'equipe' | 'permissions' | 'paiements' | 'sauvegarde' | 'apropos';
+export type AdminTab = 'entreprise' | 'securite' | 'apparence' | 'equipe' | 'permissions' | 'paiements' | 'sauvegarde' | 'audit' | 'guide';
 
 export function AdminView({
   state,
   member,
+  initialTab = 'entreprise',
+  onNavigate,
   aiUser,
   aiAuthBusy = false,
   onSignInAi,
@@ -80,6 +85,7 @@ export function AdminView({
   onSwitchMember,
   onImportBackup,
   onSeedDemo,
+  onClearDemo,
   onResetWorkspace,
   onAppLockChanged,
   onLockNow,
@@ -87,6 +93,8 @@ export function AdminView({
 }: {
   state: WorkspaceState;
   member: MemberRecord;
+  initialTab?: AdminTab;
+  onNavigate?: (r: RouteId) => void;
   aiUser: User | null;
   aiAuthBusy?: boolean;
   onSignInAi?: () => Promise<void>;
@@ -103,14 +111,31 @@ export function AdminView({
   onSwitchMember?: (memberUid: string) => void;
   onImportBackup: (backup: ValidatedBackup) => Promise<boolean>;
   onSeedDemo: () => Promise<void>;
+  onClearDemo?: () => Promise<void>;
   onResetWorkspace?: () => Promise<void>;
   onAppLockChanged?: (meta: AppLockMeta) => void;
   onLockNow?: () => void;
   notify: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }) {
   const canWrite = can(member.role, 'admin', 'w');
-  const [tab, setTab] = useState<AdminTab>('entreprise');
+  const canReadAdmin = can(member.role, 'admin', 'r');
+  const canReadAudit = can(member.role, 'journal', 'r');
+  const canReadGuide = can(member.role, 'guide', 'r');
+
+  const resolveAdminTab = (requested: AdminTab): AdminTab => {
+    if (requested === 'audit') return canReadAudit ? 'audit' : canReadAdmin ? 'entreprise' : 'guide';
+    if (requested === 'guide') return canReadGuide ? 'guide' : canReadAdmin ? 'entreprise' : 'audit';
+    if (!canReadAdmin) return canReadAudit ? 'audit' : 'guide';
+    return requested;
+  };
+
+  const [tab, setTab] = useState<AdminTab>(() => resolveAdminTab(initialTab));
   const [fbTesting, setFbTesting] = useState(false);
+
+  useEffect(() => {
+    setTab(resolveAdminTab(initialTab));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTab]);
 
   // Company form
   const [cfg, setCfg] = useState<CompanyConfig>({ ...state.config });
@@ -128,6 +153,7 @@ export function AdminView({
   const [pendingBackup, setPendingBackup] = useState<ValidatedBackup | null>(null);
   const [confirmImport, setConfirmImport] = useState(false);
   const [confirmDemo, setConfirmDemo] = useState(false);
+  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [localBackups, setLocalBackups] = useState<LocalBackupSnapshot[]>(() => listLocalBrowserBackups());
   const [autoBackup, setAutoBackup] = useState<boolean>(() => getAutoBackupEnabled());
@@ -315,14 +341,19 @@ export function AdminView({
         active={tab}
         onChange={setTab}
         tabs={[
-          { id: 'entreprise', label: 'Entreprise & Worker V3' },
-          { id: 'securite', label: 'Sécurité & PIN' },
-          { id: 'apparence', label: 'Thème, Police & Firebase' },
-          { id: 'equipe', label: 'Équipe & invitations', count: state.members.length },
-          { id: 'permissions', label: 'Matrice des droits' },
-          { id: 'paiements', label: 'Modes & compteurs' },
-          { id: 'sauvegarde', label: 'Sauvegardes & migration', count: localBackups.length },
-          { id: 'apropos', label: 'Guide & Diagnostic' },
+          ...(canReadAdmin
+            ? [
+                { id: 'entreprise' as const, label: 'Société, Worker' },
+                { id: 'securite' as const, label: 'Sécurité PIN' },
+                { id: 'apparence' as const, label: 'Thème, IA' },
+                { id: 'equipe' as const, label: 'Équipe', count: state.members.length },
+                { id: 'permissions' as const, label: 'Permissions' },
+                { id: 'paiements' as const, label: 'Modes, compteurs' },
+                { id: 'sauvegarde' as const, label: 'Sauvegardes', count: localBackups.length },
+              ]
+            : []),
+          ...(canReadAudit ? [{ id: 'audit' as const, label: 'Journal audit', count: state.audit.length }] : []),
+          ...(canReadGuide ? [{ id: 'guide' as const, label: 'Guide' }] : []),
         ]}
       />
 
@@ -503,7 +534,7 @@ export function AdminView({
               <div className="space-y-1.5 text-slate-600 dark:text-slate-300">
                 <div className="font-semibold text-slate-800 dark:text-slate-200">Données métier stockées localement sur cet appareil :</div>
                 <p>
-                  Clients ({state.clients.length}) · Prospects ({state.leads.length}) · Conceptions ({state.blueprints.length}) · Produits ({state.products.length}) · Devis & Factures ({state.quotes.length + state.invoices.length}) · Projets ({state.projects.length}) · Licences miroirs ({state.licenses.length}).
+                  Clients ({state.clients.length}) · Prospects ({state.leads.length}) · Conceptions ({state.blueprints.length}) · Produits ({state.products.length}) · Devis & Factures ({state.quotes.length + state.invoices.length}) · Projets ({state.projects.length}) · Licences ({state.licenses.length}) · Charges ({state.expenses.length}) · Dettes ({state.debts.length}) · Tréso ({state.treasury.length}).
                 </p>
               </div>
 
@@ -950,7 +981,7 @@ export function AdminView({
           </SectionCard>
 
           <SectionCard
-            title="Importation & migration JSON"
+            title="Importation et migration JSON"
             subtitle="Compatible avec les sauvegardes Phase 1 (asu_v1, schéma 1) et le format actuel (schéma 2)."
           >
             <div className="flex flex-wrap gap-2">
@@ -963,6 +994,15 @@ export function AdminView({
               {canWrite && (
                 <Button variant="secondary" onClick={() => setConfirmDemo(true)}>
                   Charger données [Démo]
+                </Button>
+              )}
+              {canWrite && onClearDemo && countDemoRecords(state) > 0 && (
+                <Button
+                  variant="ghost"
+                  className="border border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+                  onClick={() => setConfirmClearDemo(true)}
+                >
+                  <Trash2 className="h-4 w-4" /> Effacer données [Démo] ({countDemoRecords(state)})
                 </Button>
               )}
               {canWrite && onResetWorkspace && (
@@ -988,6 +1028,9 @@ export function AdminView({
                   <span>Projets : {pendingBackup.projects.length}</span>
                   <span>Licences : {pendingBackup.licenses.length}</span>
                   <span>Conceptions : {pendingBackup.blueprints.length}</span>
+                  <span>Charges : {pendingBackup.expenses.length}</span>
+                  <span>Dettes : {pendingBackup.debts.length}</span>
+                  <span>Trésorerie : {pendingBackup.treasury.length}</span>
                 </div>
                 {pendingBackup.warnings.map((w, i) => (
                   <p key={i} className="mt-2 text-amber-800 dark:text-amber-300">• {w}</p>
@@ -1006,17 +1049,22 @@ export function AdminView({
         </div>
       )}
 
-      {tab === 'apropos' && (
+      {tab === 'audit' && canReadAudit && (
+        <AuditView state={state} />
+      )}
+
+      {tab === 'guide' && canReadGuide && (
         <div className="space-y-4">
+          <GuideView member={member} onNavigate={onNavigate || (() => {})} />
           <SectionCard
             title={DISPLAY_APP_NAME}
             subtitle={`Product ID technique : ${CANONICAL_PRODUCT_ID} · Worker V3 central · Made in Madagascar`}
           >
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Guide & FAQ</h3>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Synthèse technique</h3>
                 <p><strong>Essai :</strong> la durée et l’expiration sont toujours calculées à partir des horodatages renvoyés par le Worker V3 (<code className="font-mono">startedAt</code> / <code className="font-mono">expiresAt</code>).</p>
-                <p><strong>Licences & Cloud :</strong> Cloudflare D1 reste l’autorité unique pour l’activation, la révocation et les droits Cloud/R2. Les jetons d’administration restent uniquement en mémoire d’onglet.</p>
+                <p><strong>Licences Cloud :</strong> Cloudflare D1 reste l’autorité unique pour l’activation, la révocation et les droits Cloud/R2. Les jetons d’administration restent uniquement en mémoire d’onglet.</p>
                 <p><strong>Collaboration Workspace :</strong> la console configure les politiques par produit. Chaque application cliente doit également intégrer son propre parcours Workspace pour les utilisateurs finaux.</p>
                 <p><strong>Livraisons guidées :</strong> chaque livraison suit les 8 étapes (Préparation → Contrôle technique → Tests fonctionnels → Validation interne → Validation client → Mise à disposition → Réception → Archivage).</p>
                 <p><strong>Confidentialité :</strong> les codes de licence bruts et mots de passe ne sont jamais stockés dans la base métier. Les paiements déclarés restent en attente jusqu’à validation manuelle.</p>
@@ -1081,7 +1129,7 @@ export function AdminView({
       <ConfirmModal
         open={confirmDemo}
         title="Charger des données de démonstration ?"
-        message="Ajoute quelques dossiers marqués [Démo] (clients, produit, devis, commande, factures, paiements et projet) sans écraser vos données existantes."
+        message="Ajoute des exemples complets marqués [Démo] (2 applications, client, devis, commande, factures, paiements, pub dédiée et charge Cloudflare partagée) sans écraser vos données existantes."
         confirmLabel="Charger [Démo]"
         onCancel={() => setConfirmDemo(false)}
         onConfirm={async () => {
@@ -1089,6 +1137,21 @@ export function AdminView({
           await onSeedDemo();
         }}
       />
+
+      {onClearDemo && (
+        <ConfirmModal
+          open={confirmClearDemo}
+          title="Effacer les exemples [Démo] ?"
+          message="Supprime uniquement les éléments marqués [Démo] tout en conservant l’ensemble de vos propres dossiers."
+          confirmLabel="Effacer [Démo]"
+          danger
+          onCancel={() => setConfirmClearDemo(false)}
+          onConfirm={async () => {
+            setConfirmClearDemo(false);
+            await onClearDemo();
+          }}
+        />
+      )}
 
       {onResetWorkspace && (
         <ConfirmModal

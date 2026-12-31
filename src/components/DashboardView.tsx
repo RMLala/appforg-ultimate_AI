@@ -8,9 +8,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Plus, Sparkles, Trash2 } from 'lucide-react';
 import {
   can,
+  computeFinanceSummary,
   computeKpis,
+  countDemoRecords,
   dateFr,
   dateTimeFr,
   formatMoney,
@@ -19,21 +22,40 @@ import {
   monthlySeries,
 } from '../domain/domain';
 import type { MemberRecord, RouteId, WorkspaceState } from '../types';
-import { Button, KpiCard, SectionCard } from './ui';
+import { Button, ConfirmModal, KpiCard, SectionCard } from './ui';
 
 export function DashboardView({
   state,
   member,
   onNavigate,
+  onQuickQuote,
+  onQuickExpense,
+  onSeedDemo,
+  onClearDemo,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
   onNavigate: (r: RouteId) => void;
+  onQuickQuote?: () => void;
+  onQuickExpense?: () => void;
+  onSeedDemo?: () => Promise<void>;
+  onClearDemo?: () => Promise<void>;
 }) {
   const cur = state.config.currency || 'Ar';
   const k = useMemo(() => computeKpis(state), [state]);
+  const fin = useMemo(() => computeFinanceSummary(state), [state]);
   const series = useMemo(() => monthlySeries(state, 6), [state]);
   const delta = k.ventesPrec ? ((k.ventesMois - k.ventesPrec) / k.ventesPrec) * 100 : null;
+  const canReadFinance = can(member.role, 'finance', 'r');
+  const canWriteFinance = can(member.role, 'finance', 'w');
+  const canWriteSales = can(member.role, 'ventes', 'w');
+  const canWriteConception = can(member.role, 'conception', 'w');
+  const canWriteLicences = can(member.role, 'licences', 'w');
+  const canWriteAdmin = can(member.role, 'admin', 'w');
+  const demoCount = useMemo(() => countDemoRecords(state), [state]);
+  const [confirmClearDemo, setConfirmClearDemo] = React.useState(false);
+  const [demoBusy, setDemoBusy] = React.useState(false);
+
   const funnel = useMemo(
     () =>
       LEAD_STAGES.filter((s) => s !== 'Perdu').map((stage) => ({
@@ -68,21 +90,84 @@ export function DashboardView({
     })),
   ];
 
+  const bpSansDevis = state.blueprints.filter(
+    (b) => b.status === 'validé client' && !b.quoteId && !state.quotes.some((q) => q.blueprintId === b.id)
+  ).length;
+  const devisAcceptesSansCmd = state.quotes.filter(
+    (q) => q.status === 'accepté' && !state.orders.some((o) => o.quoteId === q.id)
+  ).length;
+  const recommendedActions: Array<{ label: string; route: RouteId }> = [];
+  if (bpSansDevis > 0) recommendedActions.push({ label: `${bpSansDevis} CDC validé(s) à chiffrer en devis`, route: 'conception' });
+  if (devisAcceptesSansCmd > 0) recommendedActions.push({ label: `${devisAcceptesSansCmd} devis accepté(s) à commander`, route: 'ventes' });
+  if (k.paiementsAttenteCount > 0) recommendedActions.push({ label: `${k.paiementsAttenteCount} paiement(s) à valider`, route: 'ventes' });
+
   return (
     <div className="space-y-6">
+      {/* Bandeau exemples [Démo] effaçables */}
+      {canWriteAdmin && (demoCount > 0 || (state.products.length === 0 && (state.expenses || []).length === 0 && onSeedDemo)) && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+          {demoCount > 0 ? (
+            <>
+              <span className="text-slate-600 dark:text-slate-300">
+                <strong className="font-mono text-slate-900 dark:text-slate-100">{demoCount}</strong> donnée(s) d’exemple <span className="font-mono">[Démo]</span> active(s) (applications, publicités ciblées, Cloudflare partagé, ventes, dette et trésorerie).
+              </span>
+              {onClearDemo && (
+                <Button size="sm" variant="danger" disabled={demoBusy} onClick={() => setConfirmClearDemo(true)}>
+                  <Trash2 className="h-3.5 w-3.5" /> Effacer [Démo]
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="text-slate-600 dark:text-slate-300">
+                Espace vierge : chargez des exemples effaçables pour tester la rentabilité par application et la trésorerie.
+              </span>
+              {onSeedDemo && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={demoBusy}
+                  onClick={async () => {
+                    setDemoBusy(true);
+                    try {
+                      await onSeedDemo();
+                    } finally {
+                      setDemoBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Charger exemples [Démo]
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
-      {/* Parcours de commercialisation (6 étapes) */}
+      {/* Chaîne Studio A→Z compacte */}
       <SectionCard
-        title="Parcours de commercialisation complet"
-        subtitle="Du besoin identifié au devis annexé, paiement validé, projet livré et licence AppForge V3 active"
+        title="Parcours Studio A → Z"
+        subtitle="Prospection, conception, production, applications, facturation et licences Cloud en un coup d’œil"
         action={
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" onClick={() => onNavigate('guide')}>
-              Guide parcours
-            </Button>
-            {can(member.role, 'reporting', 'r') && (
-              <Button size="sm" variant="secondary" onClick={() => onNavigate('reporting')}>
-                Statistiques & BI →
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canWriteConception && (
+              <Button size="sm" variant="secondary" onClick={() => onNavigate('conception')}>
+                <Plus className="h-3.5 w-3.5" /> CDC
+              </Button>
+            )}
+            {canWriteSales && onQuickQuote && (
+              <Button size="sm" variant="secondary" onClick={onQuickQuote}>
+                <Plus className="h-3.5 w-3.5" /> Devis
+              </Button>
+            )}
+            {canWriteFinance && onQuickExpense && (
+              <Button size="sm" variant="secondary" onClick={onQuickExpense}>
+                <Plus className="h-3.5 w-3.5" /> Charge app
+              </Button>
+            )}
+            {canWriteLicences && (
+              <Button size="sm" variant="primary" onClick={() => onNavigate('licences')}>
+                <Plus className="h-3.5 w-3.5" /> Licence
               </Button>
             )}
           </div>
@@ -91,172 +176,174 @@ export function DashboardView({
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
           {[
             {
-              label: '1. Prospects & CRM',
-              hint: 'Qualification du besoin',
+              label: '1. Prospects',
+              hint: `${state.clients.filter((c) => !c.archived).length} clients actifs`,
               count: state.leads.filter((l) => !l.clientId).length,
               route: 'crm' as RouteId,
-              cardClass: 'border-sky-200 bg-sky-50/70 hover:border-sky-400 dark:border-sky-900/60 dark:bg-sky-950/30',
-              textClass: 'text-sky-700 dark:text-sky-300',
+              accent: 'border-sky-200/80 hover:border-sky-400 dark:border-sky-900/60',
+              text: 'text-sky-700 dark:text-sky-300',
             },
             {
-              label: '2. Conception guidée',
-              hint: 'Cahier des charges + IA',
+              label: '2. Conceptions',
+              hint: 'Cahiers des charges',
               count: state.blueprints.length,
               route: 'conception' as RouteId,
-              cardClass: 'border-violet-200 bg-violet-50/70 hover:border-violet-400 dark:border-violet-900/60 dark:bg-violet-950/30',
-              textClass: 'text-violet-700 dark:text-violet-300',
+              accent: 'border-violet-200/80 hover:border-violet-400 dark:border-violet-900/60',
+              text: 'text-violet-700 dark:text-violet-300',
             },
             {
-              label: '3. Devis + Annexe CDC',
-              hint: 'Chiffrage & partage',
-              count: k.devisAttente,
-              route: 'ventes' as RouteId,
-              cardClass: 'border-amber-200 bg-amber-50/70 hover:border-amber-400 dark:border-amber-900/60 dark:bg-amber-950/30',
-              textClass: 'text-amber-700 dark:text-amber-300',
-            },
-            {
-              label: '4. Commande & Paiement',
-              hint: 'Acompte & validation',
-              count: k.commandesEnCours,
-              route: 'ventes' as RouteId,
-              cardClass: 'border-orange-200 bg-orange-50/70 hover:border-orange-400 dark:border-orange-900/60 dark:bg-orange-950/30',
-              textClass: 'text-orange-700 dark:text-orange-300',
-            },
-            {
-              label: '5. Livraison Circuit B',
-              hint: 'Réalisation & recette',
+              label: '3. Projets',
+              hint: k.projetsRetard ? `${k.projetsRetard} en retard` : 'Dans les délais',
               count: k.projetsProduction,
               route: 'projets' as RouteId,
-              cardClass: 'border-indigo-200 bg-indigo-50/70 hover:border-indigo-400 dark:border-indigo-900/60 dark:bg-indigo-950/30',
-              textClass: 'text-indigo-700 dark:text-indigo-300',
+              accent: 'border-indigo-200/80 hover:border-indigo-400 dark:border-indigo-900/60',
+              text: 'text-indigo-700 dark:text-indigo-300',
             },
             {
-              label: '6. Licences V3 & SAV',
-              hint: 'Activation Cloudflare D1',
+              label: '4. Applications',
+              hint: `${k.ticketsOuverts} ticket(s) SAV`,
+              count: k.appsCommercialisees,
+              route: 'catalogue' as RouteId,
+              accent: 'border-cyan-200/80 hover:border-cyan-400 dark:border-cyan-900/60',
+              text: 'text-cyan-700 dark:text-cyan-300',
+            },
+            {
+              label: '5. Facturation',
+              hint: `${k.commandesEnCours} cmd · ${k.paiementsAttenteCount} pmt`,
+              count: k.devisAttente,
+              route: 'ventes' as RouteId,
+              accent: 'border-amber-200/80 hover:border-amber-400 dark:border-amber-900/60',
+              text: 'text-amber-700 dark:text-amber-300',
+            },
+            {
+              label: '6. Licences Cloud',
+              hint: k.licencesExpirant ? `${k.licencesExpirant} exp. (30j)` : `${k.licencesCollab} collab.`,
               count: k.licencesActives,
               route: 'licences' as RouteId,
-              cardClass: 'border-emerald-200 bg-emerald-50/70 hover:border-emerald-400 dark:border-emerald-900/60 dark:bg-emerald-950/30',
-              textClass: 'text-emerald-700 dark:text-emerald-300',
+              accent: 'border-emerald-200/80 hover:border-emerald-400 dark:border-emerald-900/60',
+              text: 'text-emerald-700 dark:text-emerald-300',
             },
           ].map((step) => (
             <button
               key={step.label}
               type="button"
               onClick={() => onNavigate(step.route)}
-              className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${step.cardClass}`}
+              className={`rounded-xl border bg-slate-50/70 px-3 py-2.5 text-left transition-colors dark:bg-slate-800/40 ${step.accent}`}
             >
-              <div className={`text-[11px] font-semibold ${step.textClass}`}>{step.label}</div>
+              <div className={`text-[11px] font-semibold ${step.text}`}>{step.label}</div>
               <div className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100">{step.count}</div>
               <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">{step.hint}</div>
             </button>
           ))}
         </div>
 
-        {/* Prochaines actions immédiates dans le parcours */}
-        {(() => {
-          const bpSansDevis = state.blueprints.filter(
-            (b) => b.status === 'validé client' && !b.quoteId && !state.quotes.some((q) => q.blueprintId === b.id)
-          ).length;
-          const devisAcceptesSansCmd = state.quotes.filter(
-            (q) => q.status === 'accepté' && !state.orders.some((o) => o.quoteId === q.id)
-          ).length;
-          const actions: Array<{ label: string; route: RouteId }> = [];
-          if (bpSansDevis > 0) actions.push({ label: `${bpSansDevis} cahier(s) validé(s) à convertir en devis avec annexe`, route: 'conception' });
-          if (devisAcceptesSansCmd > 0) actions.push({ label: `${devisAcceptesSansCmd} devis accepté(s) prêt(s) pour bon de commande`, route: 'ventes' });
-          if (k.paiementsAttenteCount > 0) actions.push({ label: `${k.paiementsAttenteCount} paiement(s) en attente de validation Direction`, route: 'ventes' });
-          if (actions.length === 0) return null;
-          return (
-            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Actions recommandées :</span>
-              {actions.map((act) => (
-                <button
-                  key={act.label}
-                  type="button"
-                  onClick={() => onNavigate(act.route)}
-                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:text-blue-300"
-                >
-                  {act.label} →
-                </button>
-              ))}
-            </div>
-          );
-        })()}
+        {recommendedActions.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">À traiter :</span>
+            {recommendedActions.map((act) => (
+              <button
+                key={act.label}
+                type="button"
+                onClick={() => onNavigate(act.route)}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-blue-400 hover:text-blue-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:text-blue-300"
+              >
+                {act.label} →
+              </button>
+            ))}
+          </div>
+        )}
       </SectionCard>
 
-      {/* Primary financial KPIs */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard
-          label="Chiffre d’affaires net"
-          value={formatMoney(k.ca, cur)}
-          sub="Factures émises moins avoirs"
-          onClick={() => onNavigate('reporting')}
-        />
-        <KpiCard
-          label="Ventes du mois"
-          value={formatMoney(k.ventesMois, cur)}
-          sub={delta === null ? 'Aucune donnée le mois précédent' : `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} % vs mois précédent`}
-          onClick={() => onNavigate('ventes')}
-        />
-        <KpiCard
-          label="Encaissements confirmés"
-          value={formatMoney(k.encaisse, cur)}
-          sub={`Ce mois : ${formatMoney(k.encaisseMois, cur)}`}
-          tone="ok"
-          onClick={() => onNavigate('ventes')}
-        />
-        <KpiCard
-          label="Impayés (échéance dépassée)"
-          value={formatMoney(k.impayes, cur)}
-          sub={`Créances totales : ${formatMoney(k.creances, cur)}`}
-          tone={k.impayes > 0 ? 'bad' : k.creances > 0 ? 'warn' : 'neutral'}
-          onClick={() => onNavigate('ventes')}
-        />
-      </div>
+      {/* Strip unique de 4 KPIs financiers / commerciaux */}
+      {canReadFinance ? (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiCard
+            label="Chiffre d’affaires net"
+            value={formatMoney(k.ca, cur)}
+            sub={`Encaissé : ${formatMoney(k.encaisse, cur)} · Ce mois : ${formatMoney(k.ventesMois, cur)}`}
+            formula="CA net = Σ Factures émises − Σ Avoirs clients"
+            formulaNote="Cumul de toutes les factures nettes d’avoirs."
+            clickHint="Analyses BI →"
+            onClick={() => onNavigate('reporting')}
+          />
+          <KpiCard
+            label="Trésorerie disponible"
+            value={formatMoney(fin.tresorerieTotale, cur)}
+            sub={`Entrées ${formatMoney(fin.tresorerieEntrees, cur)} · Sorties ${formatMoney(fin.tresorerieSorties, cur)}`}
+            tone={fin.tresorerieTotale >= 0 ? 'ok' : 'bad'}
+            formula="Trésorerie = (Encaissements + Entrées caisse) − (Charges payées + Dettes remboursées + Sorties)"
+            formulaNote="Solde réel cumulé multi-comptes (MVola, Virement, Espèces)."
+            clickHint="Trésorerie →"
+            onClick={() => onNavigate('finance')}
+          />
+          <KpiCard
+            label="Résultat net"
+            value={formatMoney(fin.resultatExploitation, cur)}
+            sub={`Charges ${formatMoney(fin.chargesTotales, cur)} · Marge ${fin.margeNettePct} %`}
+            tone={fin.resultatExploitation >= 0 ? 'ok' : 'bad'}
+            formula="Résultat net = CA facturé net − Charges totales ; Marge % = (Résultat ÷ CA net) × 100"
+            formulaNote="Inclut les charges par application et les charges partagées."
+            clickHint="Finance →"
+            onClick={() => onNavigate('finance')}
+          />
+          <KpiCard
+            label="Créances / Dettes"
+            value={`${formatMoney(fin.creancesClients, cur)} / ${formatMoney(fin.dettesTotales, cur)}`}
+            sub={k.impayes > 0 ? `Dont impayés échus : ${formatMoney(k.impayes, cur)}` : `Situation nette : ${formatMoney(fin.situationNetteCourante, cur)}`}
+            tone={k.impayes > 0 || fin.dettesTotales > fin.creancesClients + fin.tresorerieTotale ? 'warn' : 'neutral'}
+            formula="Position nette = Trésorerie + Créances clients − (Charges à payer + Emprunts/Dettes)"
+            clickHint="Détails →"
+            onClick={() => onNavigate('finance')}
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiCard
+            label="Chiffre d’affaires net"
+            value={formatMoney(k.ca, cur)}
+            sub="Factures émises moins avoirs"
+            formula="CA net = Σ Factures émises − Σ Avoirs"
+            onClick={() => onNavigate('reporting')}
+          />
+          <KpiCard
+            label="Ventes du mois"
+            value={formatMoney(k.ventesMois, cur)}
+            sub={delta === null ? 'Aucune donnée le mois précédent' : `${delta >= 0 ? '+' : ''}${delta.toFixed(1)} % vs mois précédent`}
+            formula="Variation % = ((Ventes mois courant − Ventes M−1) ÷ Ventes M−1) × 100"
+            onClick={() => onNavigate('ventes')}
+          />
+          <KpiCard
+            label="Encaissements confirmés"
+            value={formatMoney(k.encaisse, cur)}
+            sub={`Ce mois : ${formatMoney(k.encaisseMois, cur)}`}
+            tone="ok"
+            formula="Total des paiements clients validés (statut confirmé)."
+            onClick={() => onNavigate('ventes')}
+          />
+          <KpiCard
+            label="Impayés (échéance dépassée)"
+            value={formatMoney(k.impayes, cur)}
+            sub={`Créances totales : ${formatMoney(k.creances, cur)}`}
+            tone={k.impayes > 0 ? 'bad' : k.creances > 0 ? 'warn' : 'neutral'}
+            formula="Reste dû = Max(0, Facture − Avoirs − Paiements confirmés) dont échéance < aujourd’hui"
+            onClick={() => onNavigate('ventes')}
+          />
+        </div>
+      )}
 
-      {/* Operational KPIs */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <KpiCard
-          label="Devis en attente"
-          value={k.devisAttente}
-          sub={k.devisExpires ? `${k.devisExpires} expiré(s)` : 'Aucun expiré'}
-          tone={k.devisExpires > 0 ? 'warn' : 'neutral'}
-          onClick={() => onNavigate('ventes')}
-        />
-        <KpiCard
-          label="Commandes en cours"
-          value={k.commandesEnCours}
-          sub={`${k.paiementsAttenteCount} paiement(s) à valider`}
-          tone={k.paiementsAttenteCount > 0 ? 'warn' : 'neutral'}
-          onClick={() => onNavigate('ventes')}
-        />
-        <KpiCard
-          label="Projets clients actifs"
-          value={k.projetsProduction}
-          sub={k.projetsRetard ? `${k.projetsRetard} en retard` : 'Dans les délais'}
-          tone={k.projetsRetard > 0 ? 'bad' : 'neutral'}
-          onClick={() => onNavigate('projets')}
-        />
-        <KpiCard
-          label="Applications actives"
-          value={k.appsCommercialisees}
-          sub={`${k.ticketsOuverts} ticket(s) ouvert(s)`}
-          onClick={() => onNavigate('catalogue')}
-        />
-        <KpiCard
-          label="Licences suivies actives"
-          value={k.licencesActives}
-          sub={`${k.licencesCollab} collab. · ${k.licencesExpirant} exp. (30 j)`}
-          tone={k.licencesExpirant > 0 ? 'warn' : 'neutral'}
-          onClick={() => onNavigate('licences')}
-        />
-      </div>
-
-      {/* Charts */}
+      {/* Graphique + Pipeline commercial */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <SectionCard
           title="Facturation vs Encaissements (6 mois)"
-          subtitle="Comparaison mensuelle entre montants facturés nets et paiements confirmés"
+          subtitle="Montants facturés nets comparés aux paiements confirmés"
           className="lg:col-span-2"
+          action={
+            can(member.role, 'reporting', 'r') ? (
+              <Button size="sm" variant="ghost" onClick={() => onNavigate('reporting')}>
+                Analyses BI →
+              </Button>
+            ) : undefined
+          }
         >
           <div className="h-64 w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -277,13 +364,18 @@ export function DashboardView({
 
         <SectionCard
           title="Pipeline commercial"
-          subtitle={`Taux de conversion prospect → client : ${k.conversionRate} %`}
+          subtitle={`Conversion prospect → client : ${k.conversionRate} %`}
         >
-          <div className="space-y-2.5">
+          <div className="space-y-1.5">
             {funnel.map((row) => {
               const max = Math.max(1, ...funnel.map((f) => f.count));
               return (
-                <div key={row.stage}>
+                <button
+                  key={row.stage}
+                  type="button"
+                  onClick={() => onNavigate('crm')}
+                  className="block w-full rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60"
+                >
                   <div className="mb-1 flex items-center justify-between text-xs">
                     <span className="text-slate-600 dark:text-slate-300">{row.stage}</span>
                     <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">{row.count}</span>
@@ -294,7 +386,7 @@ export function DashboardView({
                       style={{ width: `${(row.count / max) * 100}%` }}
                     />
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -306,7 +398,7 @@ export function DashboardView({
         </SectionCard>
       </div>
 
-      {/* Alerts & Recent Audit */}
+      {/* Alertes + Dernières opérations */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <SectionCard title="Alertes actives" subtitle="Échéances clients, devis expirés, licences à renouveler">
           {alerts.length ? (
@@ -359,6 +451,26 @@ export function DashboardView({
           )}
         </SectionCard>
       </div>
+
+      {onClearDemo && (
+        <ConfirmModal
+          open={confirmClearDemo}
+          title="Effacer les données [Démo]"
+          message={`Supprimer définitivement les ${demoCount} enregistrement(s) d’exemple [Démo] ? Vos vrais dossiers, clients, charges et licences restent intacts.`}
+          confirmLabel="Effacer [Démo]"
+          danger
+          onCancel={() => setConfirmClearDemo(false)}
+          onConfirm={async () => {
+            setConfirmClearDemo(false);
+            setDemoBusy(true);
+            try {
+              await onClearDemo();
+            } finally {
+              setDemoBusy(false);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }
