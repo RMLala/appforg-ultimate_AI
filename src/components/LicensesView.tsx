@@ -2228,9 +2228,9 @@ export function LicensesView({
                   const cleanPhone = (cl?.phone || '').replace(/[^\d]/g, '');
                   const expired = isLicenseExpiredDate(l.expiresAt, l.status);
                   return (
-                    <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    <li key={l.id} className="flex flex-col gap-2 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px]">
+                        <div className="break-words font-semibold text-slate-900 dark:text-slate-100">
                           {l.productName} · <span className="font-mono">{l.number}</span>
                         </div>
                         <div className={expired ? 'text-rose-700 dark:text-rose-400' : 'text-amber-700 dark:text-amber-400'}>
@@ -2290,9 +2290,9 @@ export function LicensesView({
                 {inactiveClientsList.map((row) => {
                   const cleanPhone = (row.client.phone || '').replace(/[^\d]/g, '');
                   return (
-                    <li key={row.client.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs">
-                      <div>
-                        <div className="font-semibold text-slate-900 dark:text-slate-100">{row.client.name}</div>
+                    <li key={row.client.id} className="flex flex-col gap-2 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px]">
+                        <div className="break-words font-semibold text-slate-900 dark:text-slate-100">{row.client.name}</div>
                         <div className="text-slate-500">
                           Dernière activité : <span className="font-mono">{dateFr(row.last)}</span>
                         </div>

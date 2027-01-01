@@ -237,6 +237,8 @@ export function GuideView({
             key={topic.id}
             title={topic.title}
             subtitle={topic.category}
+            summary={`${topic.steps.length} étapes`}
+            collapsible
             action={
               topic.targetRoute && topic.actionLabel ? (
                 <Button size="sm" variant="secondary" onClick={() => onNavigate(topic.targetRoute!)}>
@@ -256,7 +258,12 @@ export function GuideView({
       </div>
 
       {/* Shortcuts & Icons Reference */}
-      <SectionCard title="Raccourcis clavier et icônes rapides" subtitle="Gagnez du temps au quotidien">
+      <SectionCard
+        title="Raccourcis clavier et icônes rapides"
+        subtitle="Gagnez du temps au quotidien"
+        summary="3 raccourcis"
+        collapsible
+      >
         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
           <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
             <Search className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
@@ -286,6 +293,8 @@ export function GuideView({
       <SectionCard
         title="Matrice des droits par rôle (RBAC)"
         subtitle="R = Lecture seule · R/W = Lecture et écriture · — = Non autorisé"
+        summary="7 profils · 15 modules"
+        collapsible
         action={
           <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
             <KeyRound className="h-3.5 w-3.5" /> Votre rôle : {member.role}

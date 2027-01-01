@@ -706,11 +706,18 @@ export default function App() {
       return n.id === route || Boolean(n.matchRoutes?.includes(route));
     }) || visibleNav[0];
   const mobileQuickNav = useMemo(() => {
-    const priorityKeys = ['dashboard', 'licences', 'sauvegardes', 'admin'];
+    const headerShortcutKeys = new Set(['licences', 'sauvegardes', 'admin']);
+    const priorityKeys = ['dashboard', 'finance', 'crm', 'projets', 'ventes', 'catalogue', 'telechargements'];
     const picked: NavItem[] = [];
     for (const key of priorityKeys) {
+      if (picked.length >= 4) break;
       const found = visibleNav.find((n) => (n.keyId || n.id) === key);
       if (found && !picked.includes(found)) picked.push(found);
+    }
+    for (const item of visibleNav) {
+      if (picked.length >= 4) break;
+      const key = item.keyId || item.id;
+      if (!headerShortcutKeys.has(key) && !picked.includes(item)) picked.push(item);
     }
     for (const item of visibleNav) {
       if (picked.length >= 4) break;
@@ -1010,19 +1017,19 @@ export default function App() {
         <div className="flex min-w-0 flex-1 flex-col">
           <OfflineIndicator />
 
-          <header className="pt-safe sticky top-0 z-30 flex min-h-14 items-center justify-between gap-2 border-b border-slate-200 bg-white/95 px-3 backdrop-blur lg:min-h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
-            <div className="flex min-w-0 items-center gap-2.5">
+          <header className="pt-safe sticky top-0 z-30 flex min-h-14 w-full max-w-full items-center justify-between gap-2 overflow-x-clip border-b border-slate-200 bg-white/95 px-2.5 backdrop-blur sm:px-3 lg:min-h-16 lg:px-6 dark:border-slate-800 dark:bg-slate-900/95">
+            <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Ouvrir le menu"
-                className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+                className="shrink-0 rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 lg:hidden dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Menu className="h-5 w-5" />
               </button>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 {currentNav && (
-                  <div className="hidden text-[11px] text-slate-400 sm:block dark:text-slate-500">
+                  <div className="hidden truncate text-[11px] text-slate-400 sm:block dark:text-slate-500">
                     {currentNav.category}
                   </div>
                 )}
@@ -1031,16 +1038,16 @@ export default function App() {
                 </h1>
               </div>
             </div>
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               {canAccessRoute(member.role, 'licences') && (
                 <Button
                   size="sm"
                   variant={route === 'licences' ? 'primary' : 'secondary'}
-                  className="px-2 sm:px-2.5"
+                  className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                   title="Licences Cloud et Activations"
                   onClick={() => navigate('licences')}
                 >
-                  <KeyRound className="h-3.5 w-3.5" />
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden lg:inline">Licences</span>
                 </Button>
               )}
@@ -1048,11 +1055,11 @@ export default function App() {
                 <Button
                   size="sm"
                   variant={route === 'admin' && adminTabState.tab === 'sauvegarde' ? 'primary' : 'secondary'}
-                  className="px-2 sm:px-2.5"
+                  className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                   title="Sauvegardes locales, Download/Backup et Google Drive"
                   onClick={() => navigate('admin', 'sauvegarde')}
                 >
-                  <HardDrive className="h-3.5 w-3.5" />
+                  <HardDrive className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden md:inline">Sauvegardes</span>
                 </Button>
               )}
@@ -1060,44 +1067,44 @@ export default function App() {
                 <Button
                   size="sm"
                   variant={route === 'admin' && adminTabState.tab !== 'sauvegarde' ? 'primary' : 'secondary'}
-                  className="px-2 sm:px-2.5"
+                  className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                   title="Paramètres, Sécurité et Administration"
                   onClick={() => navigate('admin', 'entreprise')}
                 >
-                  <Settings className="h-3.5 w-3.5" />
+                  <Settings className="h-3.5 w-3.5 shrink-0" />
                   <span className="hidden xl:inline">Paramètres</span>
                 </Button>
               )}
               <Button
                 size="sm"
                 variant="secondary"
-                className="px-2 sm:px-2.5"
+                className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                 title="Recherche globale (Ctrl+K)"
                 onClick={() => setCommandPaletteOpen(true)}
               >
-                <Search className="h-3.5 w-3.5" />
+                <Search className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden xl:inline">Rechercher</span>
               </Button>
-              <PWAInstallButton compact />
+              <PWAInstallButton compact className="hidden sm:inline-flex" />
               <Button
                 size="sm"
                 variant="secondary"
-                className="px-2 sm:px-2.5"
+                className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                 title="Assistant IA"
                 onClick={() => setAiDrawerOpen(true)}
               >
-                <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
                 <span className="hidden lg:inline">IA</span>
               </Button>
               <Button
                 size="sm"
                 variant="secondary"
-                className="px-2 sm:px-2.5"
+                className="h-8 w-8 px-0 sm:h-auto sm:w-auto sm:px-2.5"
                 title="Actualiser"
                 disabled={loadingData}
                 onClick={() => void refresh()}
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${loadingData ? 'animate-spin' : ''}`} />
                 <span className="hidden xl:inline">Actualiser</span>
               </Button>
             </div>
@@ -1556,7 +1563,7 @@ export default function App() {
         {/* Mobile Bottom Navigation */}
         <nav
           aria-label="Navigation rapide"
-          className="pb-safe fixed inset-x-0 bottom-0 z-30 flex items-stretch justify-around border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
+          className="pb-safe fixed inset-x-0 bottom-0 z-30 flex w-full max-w-full items-stretch justify-around overflow-x-hidden border-t border-slate-200 bg-white/95 backdrop-blur lg:hidden dark:border-slate-800 dark:bg-slate-900/95"
         >
           {mobileQuickNav.map((item) => {
             const Icon = item.icon;

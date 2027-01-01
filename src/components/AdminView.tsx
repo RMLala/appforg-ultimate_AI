@@ -600,6 +600,8 @@ export function AdminView({
           <SectionCard
             title="Firebase — Assistant IA uniquement"
             subtitle="L’application métier fonctionne 100 % en local sans compte Google. Firebase Auth sert uniquement à sécuriser l’Assistant IA."
+            summary={aiUser?.email || 'Mode local (non connecté)'}
+            collapsible
             action={
               <Button
                 size="sm"
@@ -623,16 +625,16 @@ export function AdminView({
           >
             <div className="space-y-3 text-xs">
               <div className="grid grid-cols-1 gap-2 rounded-xl border border-amber-200/80 bg-amber-50/50 p-3.5 dark:border-amber-900/50 dark:bg-amber-950/20">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
-                    <Flame className="h-4 w-4 text-amber-600" /> Session Google Assistant IA
+                    <Flame className="h-4 w-4 shrink-0 text-amber-600" /> Session Google Assistant IA
                   </span>
                   <StatusLabel label={aiUser ? 'Actif' : 'Non connecté'} />
                 </div>
                 <div className="grid grid-cols-1 gap-1.5 pt-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                  <div>Projet : <span className="font-semibold">{FIREBASE_PROJECT_ID}</span></div>
-                  <div className="truncate">Base historique IA : <span className="font-semibold">{FIREBASE_DATABASE_ID}</span></div>
-                  <div>Compte Google IA : <span className="font-semibold">{aiUser?.email || 'Aucun (mode local)'}</span></div>
+                  <div className="break-all">Projet : <span className="font-semibold">{FIREBASE_PROJECT_ID}</span></div>
+                  <div className="break-all">Base historique IA : <span className="font-semibold">{FIREBASE_DATABASE_ID}</span></div>
+                  <div className="break-all">Compte Google IA : <span className="font-semibold">{aiUser?.email || 'Aucun (mode local)'}</span></div>
                 </div>
               </div>
 
@@ -771,10 +773,10 @@ export function AdminView({
               ) : (
                 <div className="divide-y divide-slate-100 dark:divide-slate-800">
                   {state.invites.map((inv) => (
-                    <div key={inv.email} className="flex items-center justify-between py-2 text-xs">
-                      <div>
+                    <div key={inv.email} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                      <div className="min-w-0 flex-1 basis-[200px]">
                         <span className="font-medium text-slate-800 dark:text-slate-200">{inv.name}</span>
-                        <span className="ml-2 font-mono text-slate-500">{inv.email}</span>
+                        <span className="ml-2 break-all font-mono text-slate-500">{inv.email}</span>
                         <span className="ml-2 text-slate-500">→ {inv.role}</span>
                       </div>
                       <Button size="sm" variant="ghost" onClick={() => void onRemoveInvite(inv.email)}>
@@ -955,9 +957,9 @@ export function AdminView({
             ) : (
               <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
                 {localBackups.map((snap) => (
-                  <div key={snap.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                    <div className="min-w-0">
-                      <div className="font-mono font-medium text-slate-900 dark:text-slate-100">{snap.filename}</div>
+                  <div key={snap.id} className="flex flex-col gap-2 px-3 py-2.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                    <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[220px]">
+                      <div className="break-all font-mono font-medium text-slate-900 dark:text-slate-100">{snap.filename}</div>
                       <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                         {dateTimeFr(snap.createdAt)} · {formatBytes(snap.sizeBytes)} · {snap.summary.clients} client(s) ·{' '}
                         {snap.summary.products} produit(s) · {snap.summary.quotes} devis · {snap.summary.invoices} facture(s) ·{' '}
@@ -1023,8 +1025,8 @@ export function AdminView({
             title="Sauvegarde Cloud, Google Drive et Protection anti-suppression"
             subtitle="Synchronisez vers votre Google Drive (« AppForge Studio Backups ») ou votre session Cloud V3.1, et comparez avant restauration."
           >
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-              <div className="min-w-0">
+            <div className="mb-3 flex flex-col gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px] break-words">
                 <span className="font-semibold text-slate-800 dark:text-slate-100">Google Drive Cloud : </span>
                 <span className={driveConnected ? 'font-medium text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
                   {driveConnected ? `Connecté (${driveEmail || 'session active'})` : 'Non connecté'}
@@ -1086,9 +1088,9 @@ export function AdminView({
 
             {comparison && (
               <div className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-slate-900 dark:text-slate-100">{comparison.remoteSource}</div>
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[220px]">
+                    <div className="break-words font-semibold text-slate-900 dark:text-slate-100">{comparison.remoteSource}</div>
                     <div className="text-[11px] text-slate-500">
                       Local : {comparison.totalLocal} enr. · Cloud/Réf : {comparison.totalRemote} enr. ·{' '}
                       Manquants localement : <strong className="text-amber-700 dark:text-amber-400">{comparison.missingLocallyCount}</strong> ·{' '}

@@ -262,8 +262,8 @@ export function ReportingView({
   return (
     <div className="space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
-        <div>
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-slate-800 dark:bg-slate-900">
+        <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[220px]">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Statistiques et Business Intelligence
           </h2>
@@ -271,7 +271,7 @@ export function ReportingView({
             Analyse financière, recouvrement, pipeline commercial et parc licences AppForge V3
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
           {/* Mobile dropdown selector */}
           <div className="w-full sm:hidden">
             <select
@@ -324,14 +324,14 @@ export function ReportingView({
 
           {/* Custom Date Range Pickers */}
           {periodFilter === 'custom' && (
-            <div className="flex w-full sm:w-auto items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-xs dark:border-blue-900 dark:bg-blue-950/40">
+            <div className="flex w-full flex-wrap items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-xs sm:w-auto sm:py-1 dark:border-blue-900 dark:bg-blue-950/40">
               <span className="font-medium text-blue-900 dark:text-blue-300">Du</span>
               <input
                 type="month"
                 aria-label="Mois de début"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800 sm:w-auto sm:flex-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               />
               <span className="font-medium text-blue-900 dark:text-blue-300">Au</span>
               <input
@@ -339,7 +339,7 @@ export function ReportingView({
                 aria-label="Mois de fin"
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                className="min-w-0 flex-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-800 sm:w-auto sm:flex-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               />
             </div>
           )}
@@ -748,7 +748,11 @@ export function ReportingView({
 
       {/* Detailed Tables: By Client & By Application */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <SectionCard title="Chiffre d’affaires par client">
+        <SectionCard
+          title="Chiffre d’affaires par client"
+          summary={`${byClient.length} client(s)`}
+          collapsible
+        >
           {byClient.length === 0 ? (
             <p className="text-xs text-slate-500">Aucune donnée client facturée.</p>
           ) : (
@@ -787,7 +791,11 @@ export function ReportingView({
           )}
         </SectionCard>
 
-        <SectionCard title="Performance par application / produit">
+        <SectionCard
+          title="Performance par application / produit"
+          summary={`${byProduct.length} app(s)`}
+          collapsible
+        >
           {byProduct.length === 0 ? (
             <p className="text-xs text-slate-500">Aucun produit dans le catalogue.</p>
           ) : (

@@ -40,8 +40,8 @@ export function Button({
   className?: string;
   title?: string;
 }) {
-  const base = `inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-    wrap ? 'whitespace-normal text-center leading-snug' : 'whitespace-nowrap shrink-0'
+  const base = `inline-flex max-w-full items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+    wrap ? 'whitespace-normal text-center leading-snug' : 'whitespace-normal text-center leading-snug sm:whitespace-nowrap sm:shrink-0'
   }`;
   const sizes = size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-sm';
   const variants = {
@@ -67,7 +67,7 @@ export function Input({
   return (
     <input
       {...props}
-      className={`${hasWidth ? '' : 'w-full'} min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
+      className={`${hasWidth ? '' : 'w-full'} min-w-0 max-w-full min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
     />
   );
 }
@@ -81,7 +81,7 @@ export function Select({
   return (
     <select
       {...props}
-      className={`${hasWidth ? '' : 'w-full'} min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
+      className={`${hasWidth ? '' : 'w-full'} min-w-0 max-w-full min-h-[40px] sm:min-h-0 rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 ${className}`}
     >
       {children}
     </select>
@@ -95,7 +95,7 @@ export function Textarea({
   return (
     <textarea
       {...props}
-      className={`w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
+      className={`w-full min-w-0 max-w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 ${className}`}
     />
   );
 }
@@ -112,7 +112,7 @@ export function Field({
   className?: string;
 }) {
   return (
-    <label className={`block text-xs font-medium text-slate-600 dark:text-slate-300 ${className}`}>
+    <label className={`block min-w-0 max-w-full text-xs font-medium text-slate-600 dark:text-slate-300 ${className}`}>
       <span className="mb-1 block">{label}</span>
       {children}
       {hint && <span className="mt-1 block text-[11px] font-normal text-slate-500 dark:text-slate-400">{hint}</span>}
@@ -133,7 +133,7 @@ export function SearchBar({
 }) {
   const hasWidth = /\b(w-|flex-1|min-w-|max-w-)/.test(className);
   return (
-    <div className={`relative min-w-0 ${hasWidth ? '' : 'w-full sm:w-60'} ${className}`}>
+    <div className={`relative min-w-0 max-w-full ${hasWidth ? '' : 'w-full sm:w-60'} ${className}`}>
       <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
       <Input
         value={value}
@@ -184,7 +184,7 @@ export function SectionCard({
     >
       {(title || action) && (
         <div
-          className={`flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${
+          className={`flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-3 ${
             isExpanded ? 'mb-3 sm:mb-4' : ''
           }`}
         >
@@ -193,15 +193,15 @@ export function SectionCard({
               type="button"
               aria-expanded={open}
               onClick={() => setOpen((v) => !v)}
-              className="group flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left transition-colors hover:text-blue-700 dark:hover:text-blue-300"
+              className="group flex min-h-[44px] w-full min-w-0 items-start gap-2.5 rounded-lg py-0.5 text-left transition-colors hover:text-blue-700 sm:w-auto sm:flex-1 sm:basis-[260px] dark:hover:text-blue-300"
             >
-              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors group-hover:border-blue-300 group-hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors group-hover:border-blue-300 group-hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
                 {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   {title && (
-                    <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
+                    <h2 className="break-words text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
                       {title}
                     </h2>
                   )}
@@ -212,26 +212,36 @@ export function SectionCard({
                   )}
                 </div>
                 {subtitle && (
-                  <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>
+                  <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+                    {subtitle}
+                  </p>
                 )}
               </div>
             </button>
           ) : (
-            <div className="min-w-0 flex-1">
+            <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[260px]">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                {title && <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">{title}</h2>}
+                {title && (
+                  <h2 className="break-words text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
+                    {title}
+                  </h2>
+                )}
                 {summary && (
                   <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
                     {summary}
                   </span>
                 )}
               </div>
-              {subtitle && <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>}
+              {subtitle && (
+                <p className="mt-0.5 break-words [overflow-wrap:anywhere] text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">
+                  {subtitle}
+                </p>
+              )}
             </div>
           )}
           {action && (
             <div
-              className="flex flex-wrap items-center gap-2 shrink-0"
+              className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end"
               onClick={(e) => e.stopPropagation()}
             >
               {action}
@@ -494,9 +504,9 @@ export function Modal({
         className={`flex max-h-[92dvh] w-full ${maxW} flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-xl sm:rounded-xl dark:border-slate-800 dark:bg-slate-900`}
       >
         <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 sm:px-5 sm:py-4 dark:border-slate-800">
-          <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
-            {subtitle && <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-base font-semibold text-slate-900 dark:text-slate-100">{title}</h2>
+            {subtitle && <p className="mt-0.5 break-words text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>}
           </div>
           <button
             type="button"
@@ -507,7 +517,7 @@ export function Modal({
             <X className="h-4 w-4" />
           </button>
         </header>
-        <div className="overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
+        <div className="max-w-full overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">{children}</div>
       </div>
     </div>
   );
@@ -590,7 +600,7 @@ export function ToastContainer({ toasts, onDismiss }: { toasts: ToastMessage[]; 
         <div
           key={t.id}
           role="status"
-          className={`pointer-events-auto flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm shadow-lg ${
+          className={`pointer-events-auto flex max-w-full items-start gap-2.5 overflow-hidden rounded-lg border px-3.5 py-3 text-xs sm:px-4 sm:text-sm shadow-lg ${
             t.kind === 'err'
               ? 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-100'
               : t.kind === 'info'
@@ -605,8 +615,8 @@ export function ToastContainer({ toasts, onDismiss }: { toasts: ToastMessage[]; 
           ) : (
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
           )}
-          <span className="flex-1">{t.text}</span>
-          <button type="button" onClick={() => onDismiss(t.id)} aria-label="Fermer" className="opacity-60 hover:opacity-100">
+          <span className="min-w-0 flex-1 break-words">{t.text}</span>
+          <button type="button" onClick={() => onDismiss(t.id)} aria-label="Fermer" className="shrink-0 opacity-60 hover:opacity-100">
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
@@ -663,7 +673,7 @@ export function TabBar<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <div className="no-scrollbar flex items-center gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
+    <div className="no-scrollbar flex w-full max-w-full min-w-0 items-center gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 sm:w-auto dark:bg-slate-800/80">
       {tabs.map((tab) => (
         <button
           key={tab.id}

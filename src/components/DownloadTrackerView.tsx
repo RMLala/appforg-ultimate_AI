@@ -958,8 +958,8 @@ export function DownloadTrackerView({
       </div>
 
       {isLocalMode && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
-          <div className="min-w-0 flex-1">
+        <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-900 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[260px]">
             <strong>{isNativeAndroid ? 'Mode APK Android :' : 'Mode local actif :'}</strong>{' '}
             {isNativeAndroid
               ? 'Google et Google Drive utilisent la connexion native Android. Les liens et fiches sont enregistrés localement sur cet appareil (les liens courts /d/code nécessitent un serveur web).'
@@ -1180,6 +1180,8 @@ export function DownloadTrackerView({
             <SectionCard
               title="Classement des applications"
               subtitle="Par demandes de téléchargement"
+              summary={`${activeStats?.byApp.length || 0} app(s)`}
+              collapsible
             >
               {!activeStats?.byApp.length ? (
                 <EmptyState
@@ -1349,8 +1351,8 @@ export function DownloadTrackerView({
           title="Fichiers Google Drive et versions"
           subtitle="Ajoutez vos APK, HTML, ZIP, PDF ou documents depuis un lien de partage ou en parcourant Google Drive"
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBar value={fileSearch} onChange={setFileSearch} placeholder="Rechercher un fichier…" />
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+              <SearchBar value={fileSearch} onChange={setFileSearch} placeholder="Rechercher un fichier…" className="w-full sm:w-56" />
               {canWrite && (
                 <>
                   <Button
@@ -1405,14 +1407,15 @@ export function DownloadTrackerView({
             <div className="space-y-2.5">
               {filteredFiles.map((file) => {
                 const appRow = appById.get(file.appId);
-                const linksCount = (data?.links || []).filter((l) => l.fileId === file.id).length;
+                const fileLinks = (data?.links || []).filter((l) => l.fileId === file.id);
+                const hasServerBase = Boolean(!isLocalMode || data?.settings.publicBaseUrl?.trim());
                 return (
                   <div
                     key={file.id}
                     className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                      <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[240px]">
                         <div className="flex flex-wrap items-center gap-2">
                           <FileText className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
                           <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1428,25 +1431,25 @@ export function DownloadTrackerView({
                           <span>App : {appRow?.name || '—'}</span>
                           <span>ID Drive : <span className="font-mono">{file.driveFileId.slice(0, 14)}…</span></span>
                           {file.sizeBytes ? <span>{formatBytes(file.sizeBytes)}</span> : null}
-                          <span>{linksCount} lien(s)</span>
+                          <span>{fileLinks.length} lien(s)</span>
                           {file.streamUrl ? <span className="text-emerald-700 dark:text-emerald-400">Relais vérifié actif</span> : null}
                         </div>
                         {file.lastCheck && (
                           <div
-                            className={`mt-1.5 flex items-center gap-1.5 text-[11px] ${
+                            className={`mt-1.5 flex items-start gap-1.5 text-[11px] ${
                               file.lastCheck.accessible
                                 ? 'text-emerald-700 dark:text-emerald-400'
                                 : 'text-amber-700 dark:text-amber-400'
                             }`}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>
+                            <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span className="min-w-0 break-words">
                               {file.lastCheck.message} ({dateTimeFr(file.lastCheck.checkedAt)})
                             </span>
                           </div>
                         )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto sm:justify-end">
                         <Button
                           size="sm"
                           variant="secondary"
@@ -1519,6 +1522,47 @@ export function DownloadTrackerView({
                         )}
                       </div>
                     </div>
+                    {fileLinks.length > 0 && (
+                      <div className="mt-2.5 divide-y divide-slate-100 border-t border-slate-100 pt-2 dark:divide-slate-800 dark:border-slate-800">
+                        {fileLinks.map((lnk) => {
+                          const shortUrl = shortUrlFor(lnk.code);
+                          const shareableUrl = hasServerBase ? shortUrl : (file.directDownloadUrl || shortUrl);
+                          return (
+                            <div
+                              key={lnk.id}
+                              className="flex flex-col gap-1.5 py-1.5 text-xs sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+                            >
+                              <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px]">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                  <span className="font-mono font-semibold text-blue-700 break-all dark:text-blue-300">
+                                    {hasServerBase ? shortUrl : `/d/${lnk.code}`}
+                                  </span>
+                                  <StatusLabel label={lnk.active ? 'Actif' : 'Inactif'} />
+                                </div>
+                                {!hasServerBase && file.directDownloadUrl && (
+                                  <div className="mt-0.5 break-all font-mono text-[10px] text-slate-500">
+                                    Lien Drive direct : {file.directDownloadUrl}
+                                  </div>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <Button size="sm" variant="primary" onClick={() => void copyText(shareableUrl)}>
+                                  <Copy className="h-3.5 w-3.5" /> Copier
+                                </Button>
+                                {!hasServerBase && (
+                                  <Button size="sm" variant="secondary" onClick={() => void copyText(`/d/${lnk.code}`)}>
+                                    /d/{lnk.code}
+                                  </Button>
+                                )}
+                                <Button size="sm" variant="secondary" onClick={() => openStatsForLink(lnk)}>
+                                  <BarChart3 className="h-3.5 w-3.5" /> Stats
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1533,8 +1577,8 @@ export function DownloadTrackerView({
           title="Liens de téléchargement"
           subtitle="Partagez vos liens courts /d/code et suivez clics, demandes et transferts vérifiés séparément"
           action={
-            <div className="flex flex-wrap items-center gap-2">
-              <SearchBar value={linkSearch} onChange={setLinkSearch} placeholder="Rechercher un lien…" />
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+              <SearchBar value={linkSearch} onChange={setLinkSearch} placeholder="Rechercher un lien…" className="w-full sm:w-56" />
               {canWrite && (
                 <Button
                   size="sm"
@@ -1574,8 +1618,8 @@ export function DownloadTrackerView({
                     key={link.id}
                     className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
+                    <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                      <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[240px]">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
                             {file?.name || link.label || 'Fichier'}
@@ -1584,9 +1628,13 @@ export function DownloadTrackerView({
                           <span className="font-mono text-xs text-slate-500">v{file?.version || '—'}</span>
                           <StatusLabel label={link.active ? 'Actif' : 'Inactif'} />
                         </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                          <span className="truncate font-mono text-blue-700 dark:text-blue-300">{fullUrl}</span>
-                          <span className="text-[10px] text-slate-400">ID : {link.id}</span>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">
+                            /d/{link.code}
+                          </span>
+                          <span className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            {fullUrl}
+                          </span>
                         </div>
                         <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center text-[11px] sm:max-w-md dark:bg-slate-800/70">
                           <div>
@@ -1724,7 +1772,11 @@ export function DownloadTrackerView({
           </SectionCard>
 
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <SectionCard title="Répartition par fichier et version">
+            <SectionCard
+              title="Répartition par fichier et version"
+              summary={`${activeStats?.byFile.length || 0} fichier(s)`}
+              collapsible
+            >
               {!activeStats?.byFile.length ? (
                 <EmptyState title="Aucune donnée" />
               ) : (
@@ -1758,7 +1810,11 @@ export function DownloadTrackerView({
               )}
             </SectionCard>
 
-            <SectionCard title="Pays, appareils et systèmes">
+            <SectionCard
+              title="Pays, appareils et systèmes"
+              summary={`${activeStats?.byCountry.length || 0} pays`}
+              collapsible
+            >
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <h4 className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-200">Pays</h4>
@@ -1816,6 +1872,8 @@ export function DownloadTrackerView({
         <SectionCard
           title="Historique détaillé des événements"
           subtitle="Journal chronologique sans stockage d’adresse IP brute"
+          summary={`${eventsTotal} événement(s)`}
+          collapsible
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Select
@@ -2239,9 +2297,9 @@ export function DownloadTrackerView({
             {driveFiles.map((df) => (
               <div
                 key={df.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 p-2.5 dark:border-slate-800"
+                className="flex flex-col gap-2 rounded-lg border border-slate-200 p-2.5 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800"
               >
-                <div className="min-w-0 flex-1">
+                <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px]">
                   <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">{df.name}</div>
                   <div className="text-[11px] text-slate-500">
                     {inferTrackerFileType(df.name, df.mimeType)}

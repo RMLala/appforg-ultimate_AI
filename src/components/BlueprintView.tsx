@@ -573,8 +573,8 @@ export function BlueprintView({
   return (
     <div className="space-y-4">
       {/* Header bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex w-full min-w-0 items-center gap-2.5 sm:w-auto sm:flex-1 sm:basis-[220px]">
           <Button
             size="sm"
             variant="ghost"
@@ -585,7 +585,7 @@ export function BlueprintView({
           >
             <ArrowLeft className="h-4 w-4" /> Dossiers
           </Button>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
               {spec.appName || 'Nouvelle conception guidée'}
             </div>
@@ -595,8 +595,8 @@ export function BlueprintView({
             </div>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={status} onChange={(e) => setStatus(e.target.value as BlueprintStatus)} disabled={!canWrite} className="w-40 py-1.5 text-xs">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <Select value={status} onChange={(e) => setStatus(e.target.value as BlueprintStatus)} disabled={!canWrite} className="min-w-0 flex-1 py-1.5 text-xs sm:w-40 sm:flex-none">
             <option value="brouillon">Brouillon</option>
             <option value="validé client">Validé client</option>
             <option value="devis créé">Devis créé</option>
@@ -611,7 +611,7 @@ export function BlueprintView({
       </div>
 
       {/* Stepper */}
-      <div className="no-scrollbar flex gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
+      <div className="no-scrollbar flex w-full max-w-full min-w-0 gap-1 overflow-x-auto snap-x snap-mandatory touch-pan-x rounded-lg bg-slate-100 p-1 dark:bg-slate-800/80">
         {STEPS.map((s) => (
           <button
             key={s.id}
