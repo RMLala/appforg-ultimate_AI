@@ -222,6 +222,7 @@ export function ProductionHubView({
           member={member}
           onCreate={onCreateOperation}
           onUpdate={onUpdateOperation}
+          notify={notify}
         />
       )}
     </div>

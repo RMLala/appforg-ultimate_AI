@@ -295,6 +295,31 @@ export async function ensureTrackerFolderInDrive(folderName = 'AppForge Download
   return created.id;
 }
 
+export async function ensureSubfolderInDrive(parentFolderId: string, folderName: string): Promise<string> {
+  const safeName = folderName.replace(/'/g, "\\'");
+  const params = new URLSearchParams({
+    q: `name = '${safeName}' and '${parentFolderId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    pageSize: '5',
+    fields: 'files(id,name)',
+  });
+  const existing = await driveFetch<{ files?: Array<{ id: string; name: string }> }>(
+    `https://www.googleapis.com/drive/v3/files?${params.toString()}`
+  );
+  if (existing.files && existing.files[0]?.id) {
+    return existing.files[0].id;
+  }
+  const created = await driveFetch<{ id: string }>('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: folderName,
+      mimeType: 'application/vnd.google-apps.folder',
+      parents: [parentFolderId],
+    }),
+  });
+  return created.id;
+}
+
 /**
  * Uploads a local File directly from the browser to Google Drive using resumable upload
  * so large APKs/ZIPs show real-time progress and never transit through the AppForge server.
@@ -505,5 +530,69 @@ export async function pullLatestBackupFromDrive(): Promise<{ file: DriveRemoteFi
   const json = await downloadDriveFileText(backups[0].id);
   return { file: backups[0], json };
 }
+
+export async function pushZipToDrive(filename: string, zipBlob: Blob, appName?: string): Promise<DriveRemoteFile> {
+  if (!driveAccessToken) {
+    throw new Error('Connectez d’abord votre compte Google Drive.');
+  }
+  const baseFolderId = await ensureTrackerFolderInDrive('AppForge Livraisons & Projets ZIP');
+  const targetFolderId = appName ? await ensureSubfolderInDrive(baseFolderId, appName) : baseFolderId;
+  const boundary = `appforge_zip_${Date.now().toString(36)}`;
+  const metadata = {
+    name: filename,
+    mimeType: 'application/zip',
+    parents: [targetFolderId],
+  };
+
+  const arrayBuffer = await zipBlob.arrayBuffer();
+  // Construct multipart body with binary data
+  const delimiter = `\r\n--${boundary}\r\n`;
+  const closeDelimiter = `\r\n--${boundary}--`;
+
+  const metadataPart = `${delimiter}Content-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}`;
+  const contentPartHeader = `${delimiter}Content-Type: application/zip\r\nContent-Transfer-Encoding: base64\r\n\r\n`;
+
+  // Convert ArrayBuffer to base64 for multipart body safely
+  const bytes = new Uint8Array(arrayBuffer);
+  let binary = '';
+  const chunkSize = 8192;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, Array.from(chunk));
+  }
+  const base64Data = btoa(binary);
+
+  const body = metadataPart + contentPartHeader + base64Data + closeDelimiter;
+
+  const uploaded = await driveFetch<{
+    id: string;
+    name: string;
+    mimeType?: string;
+    size?: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    shared?: boolean;
+  }>(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,shared',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    }
+  );
+
+  return {
+    id: uploaded.id,
+    name: uploaded.name || filename,
+    mimeType: uploaded.mimeType || 'application/zip',
+    sizeBytes: uploaded.size ? Number(uploaded.size) || null : zipBlob.size,
+    modifiedTime: uploaded.modifiedTime || new Date().toISOString(),
+    webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(uploaded.id)}/view`,
+    shared: Boolean(uploaded.shared),
+  };
+}
+
 
 

@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { ExternalLink, Plus, SlidersHorizontal } from 'lucide-react';
+import { Cloud, Download, ExternalLink, PackageCheck, Plus, SlidersHorizontal } from 'lucide-react';
 import { can, dateFr, DELIVERY_STEPS, isoDay, isValidSafeUrl } from '../domain/domain';
+import { generateDeliveryZipBlob } from '../lib/deliveryZip';
+import { isDriveConnected, pushZipToDrive } from '../lib/driveTracker';
 import type {
   MemberRecord,
   OperationKind,
@@ -30,6 +32,7 @@ export function OperationsView({
   member,
   onCreate,
   onUpdate,
+  notify,
 }: {
   state: WorkspaceState;
   member: MemberRecord;
@@ -60,6 +63,7 @@ export function OperationsView({
       dueDate: string;
     }>
   ) => Promise<boolean>;
+  notify?: (text: string, kind?: 'ok' | 'err' | 'info') => void;
 }) {
   const canWrite = can(member.role, 'operations', 'w');
   const [tab, setTab] = useState<OperationKind>('production');
@@ -94,9 +98,43 @@ export function OperationsView({
   const [downloadUrl, setDownloadUrl] = useState('');
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
+  const [autoDriveSync, setAutoDriveSync] = useState(true);
 
   const clientName = (id?: string) => state.clients.find((c) => c.id === id)?.name || '';
   const productName = (id?: string) => state.products.find((p) => p.id === id)?.name || '';
+
+  const handleDownloadZip = async (op: OperationRecord) => {
+    try {
+      const { blob, filename } = await generateDeliveryZipBlob(op, state);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      notify?.(`Téléchargement du ZIP « ${filename} » lancé.`, 'ok');
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : 'Erreur génération ZIP.', 'err');
+    }
+  };
+
+  const handleDriveZip = async (op: OperationRecord) => {
+    if (!isDriveConnected()) {
+      notify?.('Veuillez d’abord connecter Google Drive (onglet Sauvegardes ou Paramètres).', 'err');
+      return;
+    }
+    try {
+      const prod = state.products.find((p) => p.id === op.productId);
+      const appName = prod?.name || 'Applications';
+      const { blob, filename } = await generateDeliveryZipBlob(op, state);
+      const remote = await pushZipToDrive(filename, blob, appName);
+      notify?.(`ZIP archivé sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}) : « ${remote.name} ».`, 'ok');
+    } catch (err) {
+      notify?.(err instanceof Error ? err.message : 'Erreur envoi Google Drive.', 'err');
+    }
+  };
 
   const filtered = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -134,6 +172,7 @@ export function OperationsView({
     setDownloadUrl('');
     setAssignee(member.name);
     setDueDate('');
+    setAutoDriveSync(true);
     setCreateOpen(true);
   };
 
@@ -254,12 +293,33 @@ export function OperationsView({
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1.5">
+                      {op.kind === 'livraison' && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void handleDownloadZip(op)}
+                            title="Télécharger le ZIP (livraison + projet source + CDC + release APK)"
+                          >
+                            <Download className="h-3.5 w-3.5" /> ZIP
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => void handleDriveZip(op)}
+                            title="Copier le ZIP sur Google Drive (AppForge Livraisons & Projets ZIP / [Nom application])"
+                          >
+                            <Cloud className="h-3.5 w-3.5" /> Drive
+                          </Button>
+                        </>
+                      )}
                       {op.downloadUrl && isValidSafeUrl(op.downloadUrl) && (
                         <a
                           href={op.downloadUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                          title="Ouvrir le livrable"
                         >
                           <ExternalLink className="h-3.5 w-3.5" />
                         </a>
@@ -299,7 +359,23 @@ export function OperationsView({
               dueDate: dueDate || undefined,
             });
             setSaving(false);
-            if (ok) setCreateOpen(false);
+            if (ok) {
+              setCreateOpen(false);
+              if (tab === 'livraison' && autoDriveSync && isDriveConnected()) {
+                const createdOp = state.operations[state.operations.length - 1];
+                if (createdOp) {
+                  try {
+                    const prod = state.products.find((p) => p.id === createdOp.productId);
+                    const appName = prod?.name || 'Applications';
+                    const { blob, filename } = await generateDeliveryZipBlob(createdOp, state);
+                    await pushZipToDrive(filename, blob, appName);
+                    notify?.(`ZIP livraison et projet source copié automatiquement sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}).`, 'ok');
+                  } catch (err) {
+                    notify?.(err instanceof Error ? err.message : 'Erreur copie Google Drive automatique.', 'err');
+                  }
+                }
+              }
+            }
           }}
         >
           <Field label="Titre">
@@ -353,7 +429,7 @@ export function OperationsView({
                 ))}
               </Select>
             </Field>
-            <Field label="Projet lié">
+            <Field label="Projet lié (Source)">
               <Select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
                 <option value="">Aucun</option>
                 {state.projects.map((p) => (
@@ -371,6 +447,14 @@ export function OperationsView({
           <Field label="Description">
             <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
           </Field>
+          {tab === 'livraison' && (
+            <label className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+              <input type="checkbox" checked={autoDriveSync} onChange={(e) => setAutoDriveSync(e.target.checked)} />
+              <span>
+                Copier systématiquement cette livraison avec son projet source et APK release en ZIP dans Google Drive (« AppForge Livraisons & Projets ZIP » / dossier application) à la création.
+              </span>
+            </label>
+          )}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>Annuler</Button>
             <Button type="submit" variant="primary" disabled={saving}>Créer</Button>
@@ -382,12 +466,29 @@ export function OperationsView({
       {editing && (
         <OperationDetailModal
           op={editing}
+          state={state}
           canWrite={canWrite}
           onClose={() => setEditing(null)}
           onSave={async (patch) => {
             const ok = await onUpdate(editing.id, patch);
-            if (ok) setEditing(null);
+            if (ok) {
+              setEditing(null);
+              if (editing.kind === 'livraison' && isDriveConnected()) {
+                const updatedOp = { ...editing, ...patch };
+                try {
+                  const prod = state.products.find((p) => p.id === updatedOp.productId);
+                  const appName = prod?.name || 'Applications';
+                  const { blob, filename } = await generateDeliveryZipBlob(updatedOp, state);
+                  await pushZipToDrive(filename, blob, appName);
+                  notify?.(`ZIP de la livraison mis à jour et copié sur Google Drive (${appName}).`, 'ok');
+                } catch (err) {
+                  notify?.(err instanceof Error ? err.message : 'Erreur copie Google Drive.', 'err');
+                }
+              }
+            }
           }}
+          onDownloadZip={() => void handleDownloadZip(editing)}
+          onDriveZip={() => void handleDriveZip(editing)}
         />
       )}
     </div>
@@ -396,11 +497,15 @@ export function OperationsView({
 
 function OperationDetailModal({
   op,
+  state,
   canWrite,
   onClose,
   onSave,
+  onDownloadZip,
+  onDriveZip,
 }: {
   op: OperationRecord;
+  state: WorkspaceState;
   canWrite: boolean;
   onClose: () => void;
   onSave: (patch: {
@@ -412,6 +517,8 @@ function OperationDetailModal({
     downloadUrl: string;
     dueDate: string;
   }) => Promise<void>;
+  onDownloadZip: () => void;
+  onDriveZip: () => void;
 }) {
   const [status, setStatus] = useState<OperationStatus>(op.status);
   const [priority, setPriority] = useState<OperationPriority>(op.priority);
@@ -422,8 +529,11 @@ function OperationDetailModal({
   const [resolution, setResolution] = useState(op.resolution || '');
   const [busy, setBusy] = useState(false);
 
+  const linkedProject = state.projects.find((p) => p.id === op.projectId || (op.orderId && p.orderId === op.orderId));
+  const linkedProduct = state.products.find((p) => p.id === op.productId);
+
   return (
-    <Modal open title={`${op.number} · ${op.title}`} subtitle={`Type : ${op.kind}`} onClose={onClose} size="md">
+    <Modal open title={`${op.number} · ${op.title}`} subtitle={`Type : ${op.kind}`} onClose={onClose} size="lg">
       <form
         className="space-y-4"
         onSubmit={async (e) => {
@@ -439,21 +549,39 @@ function OperationDetailModal({
           </p>
         )}
         {op.kind === 'livraison' && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
-            <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-              Parcours guidé de livraison (8 étapes)
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs dark:border-emerald-900/60 dark:bg-emerald-950/30">
+              <div>
+                <div className="font-semibold text-emerald-900 dark:text-emerald-200">
+                  📦 Application : {linkedProduct?.name || 'Générique'} · Projet source : {linkedProject ? `${linkedProject.number} — ${linkedProject.name}` : 'Aucun'}
+                </div>
+                <div className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                  Le package ZIP inclut la livraison, le projet source, les CDC, le résumé et la référence APK release.
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button size="sm" variant="primary" onClick={onDownloadZip}>
+                  <Download className="h-3.5 w-3.5" /> Télécharger ZIP
+                </Button>
+                <Button size="sm" variant="secondary" onClick={onDriveZip}>
+                  <Cloud className="h-3.5 w-3.5" /> Archiver sur Drive ({linkedProduct?.name || 'Apps'})
+                </Button>
+              </div>
             </div>
-            <ol className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 sm:grid-cols-4 dark:text-slate-300">
-              {DELIVERY_STEPS.map((step, idx) => (
-                <li key={step} className="truncate">
-                  <span className="mr-1 font-mono text-slate-400">{idx + 1}.</span>
-                  {step}
-                </li>
-              ))}
-            </ol>
-            <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-              Renseignez le lien APK / sources avant le contrôle technique et consignez le PV de recette dans la résolution avant clôture.
-            </p>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Parcours guidé de livraison (8 étapes)
+              </div>
+              <ol className="grid grid-cols-2 gap-1 text-[11px] text-slate-600 sm:grid-cols-4 dark:text-slate-300">
+                {DELIVERY_STEPS.map((step, idx) => (
+                  <li key={step} className="truncate">
+                    <span className="mr-1 font-mono text-slate-400">{idx + 1}.</span>
+                    {step}
+                  </li>
+                ))}
+              </ol>
+            </div>
           </div>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

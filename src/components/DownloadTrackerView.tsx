@@ -1526,7 +1526,7 @@ export function DownloadTrackerView({
                       <div className="mt-2.5 divide-y divide-slate-100 border-t border-slate-100 pt-2 dark:divide-slate-800 dark:border-slate-800">
                         {fileLinks.map((lnk) => {
                           const shortUrl = shortUrlFor(lnk.code);
-                          const shareableUrl = hasServerBase ? shortUrl : (file.directDownloadUrl || shortUrl);
+                          const shareableUrl = shortUrl;
                           return (
                             <div
                               key={lnk.id}
