@@ -46,11 +46,39 @@ function resolveCountry(req: express.Request): string {
   return '';
 }
 
+function isPrivateOrLocalHost(hostRaw: string): boolean {
+  const host = String(hostRaw || '').split(':')[0].toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (host === '::1' || host === '0.0.0.0' || /^127\./.test(host)) return true;
+  return false;
+}
+
 function publicBaseUrlFromReq(req: express.Request, db: TrackerDb): string {
-  if (db.settings.publicBaseUrl) return db.settings.publicBaseUrl.replace(/\/$/, '');
+  if (db.settings.publicBaseUrl) {
+    try {
+      const parsed = new URL(db.settings.publicBaseUrl);
+      if (!isPrivateOrLocalHost(parsed.hostname)) return db.settings.publicBaseUrl.replace(/\/$/, '');
+    } catch {
+      // ignore malformed URL
+    }
+  }
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
   const host = String(req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
-  return host ? `${proto}://${host}` : '';
+  if (!host || isPrivateOrLocalHost(host)) return '';
+  return `${proto}://${host}`;
+}
+
+function isAllowedCapacitorOrigin(origin: string): boolean {
+  if (!origin) return false;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol === 'capacitor:' && parsed.hostname === 'localhost') return true;
+    if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname === 'localhost') return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 export interface TrackerAuthUser {
@@ -175,8 +203,7 @@ export function registerDownloadTrackerRoutes(
     const hasStream = isValidStreamHttpsUrl(file.streamUrl);
     const downloadHref = `/d/${encodeURIComponent(code)}/download`;
     const streamHref = `/d/${encodeURIComponent(code)}/stream`;
-    const shareHref = isAllowedDriveUrl(file.driveShareUrl) ? file.driveShareUrl : '';
-    const sizeTxt = file.sizeBytes && file.sizeBytes > 0 ? `${(file.sizeBytes / (1024 * 1024)).toFixed(2)} Mo` : 'Google Drive';
+    const sizeTxt = file.sizeBytes && file.sizeBytes > 0 ? `${(file.sizeBytes / (1024 * 1024)).toFixed(2)} Mo` : 'Sécurisé';
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'no-store');
@@ -209,29 +236,24 @@ export function registerDownloadTrackerRoutes(
       padding: 12px 14px; border-radius: 10px; font-weight: 700; font-size: 14px;
       background: #2563eb; color: #fff; margin-bottom: 8px;
     }
-    .btn-sec {
-      background: #1e293b; color: #e2e8f0; border: 1px solid #334155; font-size: 12px; padding: 10px 12px;
-    }
     .note { font-size: 11px; color: #94a3b8; line-height: 1.45; margin-top: 12px; }
   </style>
 </head>
 <body>
   <div class="card">
-    <div class="brand">AppForge Download Tracker</div>
+    <div class="brand">AppForge Download</div>
     <h1>${safeFileName}</h1>
     <p class="sub">${safeAppName}</p>
     <div class="meta">
       <div><small>Version</small><strong>${safeVersion}</strong></div>
       <div><small>Format</small><strong>${safeType}</strong></div>
-      <div><small>Source</small><strong>${escapeHtml(sizeTxt)}</strong></div>
+      <div><small>Fichier</small><strong>${escapeHtml(sizeTxt)}</strong></div>
     </div>
     <a class="btn" href="${hasStream ? escapeHtml(streamHref) : escapeHtml(downloadHref)}">Télécharger maintenant</a>
-    ${hasStream ? `<a class="btn btn-sec" href="${escapeHtml(downloadHref)}">Télécharger via Google Drive</a>` : ''}
-    ${shareHref ? `<a class="btn btn-sec" href="${escapeHtml(shareHref)}" target="_blank" rel="noopener noreferrer">Ouvrir la page Google Drive</a>` : ''}
     <p class="note">
       ${hasStream
-        ? 'Le bouton principal relaie le fichier pour confirmer la fin du transfert serveur. Le lien Google Drive ouvre la redirection directe.'
-        : 'Vous allez être redirigé vers le fichier hébergé sur Google Drive. La demande de téléchargement est comptabilisée séparément du clic.'}
+        ? 'Le téléchargement est relayé de manière sécurisée afin de vérifier la fin du transfert.'
+        : 'Cliquez sur « Télécharger maintenant » pour démarrer le téléchargement de cette version.'}
     </p>
   </div>
 </body>
@@ -342,6 +364,32 @@ export function registerDownloadTrackerRoutes(
         res.status(502).send('Impossible de relayer le fichier distant pour vérification.');
       }
     }
+  });
+
+  // CORS strictly for Capacitor Android WebView origins talking to a configured public server URL
+  app.use('/api/tracker', (req, res, next) => {
+    const origin = String(req.headers.origin || '');
+    if (isAllowedCapacitorOrigin(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Public non-sensitive health check so Android APK / Settings can verify a public tracker URL
+  app.get('/api/tracker/health', (req, res) => {
+    const db = loadTrackerDb(dbPath);
+    res.json({
+      ok: true,
+      service: 'appforge-download-tracker',
+      detectedBaseUrl: publicBaseUrlFromReq(req, db),
+    });
   });
 
   // -------- AUTHENTICATED ADMIN API (/api/tracker/*) --------

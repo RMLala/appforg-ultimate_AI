@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Cloud, Download, ExternalLink, PackageCheck, Plus, SlidersHorizontal } from 'lucide-react';
+import { Cloud, Download, ExternalLink, PackageCheck, Plus, SlidersHorizontal, Upload } from 'lucide-react';
 import { can, dateFr, DELIVERY_STEPS, isoDay, isValidSafeUrl } from '../domain/domain';
 import { generateDeliveryZipBlob } from '../lib/deliveryZip';
 import { isDriveConnected, pushZipToDrive } from '../lib/driveTracker';
@@ -99,13 +99,14 @@ export function OperationsView({
   const [assignee, setAssignee] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [autoDriveSync, setAutoDriveSync] = useState(true);
+  const [apkFile, setApkFile] = useState<File | null>(null);
 
   const clientName = (id?: string) => state.clients.find((c) => c.id === id)?.name || '';
   const productName = (id?: string) => state.products.find((p) => p.id === id)?.name || '';
 
   const handleDownloadZip = async (op: OperationRecord) => {
     try {
-      const { blob, filename } = await generateDeliveryZipBlob(op, state);
+      const { blob, filename } = await generateDeliveryZipBlob(op, state, apkFile);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -114,7 +115,7 @@ export function OperationsView({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      notify?.(`Téléchargement du ZIP « ${filename} » lancé.`, 'ok');
+      notify?.(`Téléchargement du ZIP (avec APK release) « ${filename} » lancé.`, 'ok');
     } catch (err) {
       notify?.(err instanceof Error ? err.message : 'Erreur génération ZIP.', 'err');
     }
@@ -128,9 +129,9 @@ export function OperationsView({
     try {
       const prod = state.products.find((p) => p.id === op.productId);
       const appName = prod?.name || 'Applications';
-      const { blob, filename } = await generateDeliveryZipBlob(op, state);
+      const { blob, filename } = await generateDeliveryZipBlob(op, state, apkFile);
       const remote = await pushZipToDrive(filename, blob, appName);
-      notify?.(`ZIP archivé sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}) : « ${remote.name} ».`, 'ok');
+      notify?.(`ZIP complet (comprenant l'APK release) archivé sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}) : « ${remote.name} ».`, 'ok');
     } catch (err) {
       notify?.(err instanceof Error ? err.message : 'Erreur envoi Google Drive.', 'err');
     }
@@ -173,6 +174,7 @@ export function OperationsView({
     setAssignee(member.name);
     setDueDate('');
     setAutoDriveSync(true);
+    setApkFile(null);
     setCreateOpen(true);
   };
 
@@ -299,7 +301,7 @@ export function OperationsView({
                             size="sm"
                             variant="secondary"
                             onClick={() => void handleDownloadZip(op)}
-                            title="Télécharger le ZIP (livraison + projet source + CDC + release APK)"
+                            title="Télécharger le ZIP complet (livraison + projet source + CDC + APK release)"
                           >
                             <Download className="h-3.5 w-3.5" /> ZIP
                           </Button>
@@ -307,7 +309,7 @@ export function OperationsView({
                             size="sm"
                             variant="secondary"
                             onClick={() => void handleDriveZip(op)}
-                            title="Copier le ZIP sur Google Drive (AppForge Livraisons & Projets ZIP / [Nom application])"
+                            title="Archiver le ZIP complet sur Google Drive (AppForge Livraisons & Projets ZIP / [Nom application])"
                           >
                             <Cloud className="h-3.5 w-3.5" /> Drive
                           </Button>
@@ -367,9 +369,9 @@ export function OperationsView({
                   try {
                     const prod = state.products.find((p) => p.id === createdOp.productId);
                     const appName = prod?.name || 'Applications';
-                    const { blob, filename } = await generateDeliveryZipBlob(createdOp, state);
+                    const { blob, filename } = await generateDeliveryZipBlob(createdOp, state, apkFile);
                     await pushZipToDrive(filename, blob, appName);
-                    notify?.(`ZIP livraison et projet source copié automatiquement sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}).`, 'ok');
+                    notify?.(`ZIP complet (avec APK release) copié automatiquement sur Google Drive (« AppForge Livraisons & Projets ZIP » / ${appName}).`, 'ok');
                   } catch (err) {
                     notify?.(err instanceof Error ? err.message : 'Erreur copie Google Drive automatique.', 'err');
                   }
@@ -444,6 +446,21 @@ export function OperationsView({
           <Field label="URL de téléchargement / livrable (https)">
             <Input value={downloadUrl} onChange={(e) => setDownloadUrl(e.target.value)} placeholder="https://…" />
           </Field>
+          {tab === 'livraison' && (
+            <Field label="Fichier APK compilé (optionnel — inclus directement dans le ZIP)" hint={apkFile ? `Fichiers sélectionné : ${apkFile.name} (${Math.round(apkFile.size / 1024 / 1024 * 10) / 10} Mo)` : 'Glissez ou sélectionnez votre .apk release'}>
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  onChange={(e) => setApkFile(e.target.files?.[0] || null)}
+                  className="block w-full text-xs text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-blue-950 dark:file:text-blue-300"
+                />
+                {apkFile && (
+                  <Button size="sm" variant="ghost" onClick={() => setApkFile(null)}>Retirer</Button>
+                )}
+              </div>
+            </Field>
+          )}
           <Field label="Description">
             <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
           </Field>
@@ -451,7 +468,7 @@ export function OperationsView({
             <label className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
               <input type="checkbox" checked={autoDriveSync} onChange={(e) => setAutoDriveSync(e.target.checked)} />
               <span>
-                Copier systématiquement cette livraison avec son projet source et APK release en ZIP dans Google Drive (« AppForge Livraisons & Projets ZIP » / dossier application) à la création.
+                Copier systématiquement cette livraison avec son projet source et son APK release compilé en ZIP dans Google Drive (« AppForge Livraisons & Projets ZIP » / dossier application) à la création.
               </span>
             </label>
           )}
@@ -468,6 +485,8 @@ export function OperationsView({
           op={editing}
           state={state}
           canWrite={canWrite}
+          apkFile={apkFile}
+          onApkFileChange={setApkFile}
           onClose={() => setEditing(null)}
           onSave={async (patch) => {
             const ok = await onUpdate(editing.id, patch);
@@ -478,9 +497,9 @@ export function OperationsView({
                 try {
                   const prod = state.products.find((p) => p.id === updatedOp.productId);
                   const appName = prod?.name || 'Applications';
-                  const { blob, filename } = await generateDeliveryZipBlob(updatedOp, state);
+                  const { blob, filename } = await generateDeliveryZipBlob(updatedOp, state, apkFile);
                   await pushZipToDrive(filename, blob, appName);
-                  notify?.(`ZIP de la livraison mis à jour et copié sur Google Drive (${appName}).`, 'ok');
+                  notify?.(`ZIP complet (avec APK release) mis à jour et copié sur Google Drive (${appName}).`, 'ok');
                 } catch (err) {
                   notify?.(err instanceof Error ? err.message : 'Erreur copie Google Drive.', 'err');
                 }
@@ -499,6 +518,8 @@ function OperationDetailModal({
   op,
   state,
   canWrite,
+  apkFile,
+  onApkFileChange,
   onClose,
   onSave,
   onDownloadZip,
@@ -507,6 +528,8 @@ function OperationDetailModal({
   op: OperationRecord;
   state: WorkspaceState;
   canWrite: boolean;
+  apkFile: File | null;
+  onApkFileChange: (f: File | null) => void;
   onClose: () => void;
   onSave: (patch: {
     status: OperationStatus;
@@ -556,18 +579,32 @@ function OperationDetailModal({
                   📦 Application : {linkedProduct?.name || 'Générique'} · Projet source : {linkedProject ? `${linkedProject.number} — ${linkedProject.name}` : 'Aucun'}
                 </div>
                 <div className="mt-0.5 text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
-                  Le package ZIP inclut la livraison, le projet source, les CDC, le résumé et la référence APK release.
+                  Le package ZIP inclut la livraison, le projet source, les CDC, le résumé et l'APK release compilé.
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Button size="sm" variant="primary" onClick={onDownloadZip}>
-                  <Download className="h-3.5 w-3.5" /> Télécharger ZIP
+                  <Download className="h-3.5 w-3.5" /> Télécharger ZIP (avec APK)
                 </Button>
                 <Button size="sm" variant="secondary" onClick={onDriveZip}>
-                  <Cloud className="h-3.5 w-3.5" /> Archiver sur Drive ({linkedProduct?.name || 'Apps'})
+                  <Cloud className="h-3.5 w-3.5" /> Archiver ZIP sur Drive ({linkedProduct?.name || 'Apps'})
                 </Button>
               </div>
             </div>
+
+            <Field label="Joindre ou remplacer l'APK release compilé (.apk)" hint={apkFile ? `Nouveau fichier : ${apkFile.name}` : 'Optionnel — l’APK sera inclus dans binaires/'}>
+              <div className="flex items-center gap-2">
+                <input
+                  type="file"
+                  accept=".apk,application/vnd.android.package-archive"
+                  onChange={(e) => onApkFileChange(e.target.files?.[0] || null)}
+                  className="block w-full text-xs text-slate-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-blue-950 dark:file:text-blue-300"
+                />
+                {apkFile && (
+                  <Button size="sm" variant="ghost" onClick={() => onApkFileChange(null)}>Retirer</Button>
+                )}
+              </div>
+            </Field>
 
             <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
               <div className="mb-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">

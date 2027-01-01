@@ -1,9 +1,20 @@
 import JSZip from 'jszip';
 import type { OperationRecord, ProjectRecord, BlueprintRecord, ClientRecord, ProductRecord, WorkspaceState } from '../types';
+import { getDriveToken } from './driveTracker';
+
+function extractDriveFileId(url: string): string | null {
+  if (!url) return null;
+  const matchFileD = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (matchFileD) return matchFileD[1];
+  const matchId = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (matchId) return matchId[1];
+  return null;
+}
 
 export async function generateDeliveryZipBlob(
   operation: OperationRecord,
-  state: WorkspaceState
+  state: WorkspaceState,
+  apkFileBlob?: Blob | File | null
 ): Promise<{ blob: Blob; filename: string }> {
   const zip = new JSZip();
 
@@ -15,7 +26,7 @@ export async function generateDeliveryZipBlob(
   );
 
   const deliveryData = {
-    type: 'AppForge Studio Delivery Package',
+    type: 'AppForge Studio Delivery Package with Compiled Release APK',
     schemaVersion: 2,
     createdAt: new Date().toISOString(),
     operation: {
@@ -55,9 +66,33 @@ export async function generateDeliveryZipBlob(
     }
   }
 
+  // Embed compiled APK release if provided or fetched from Drive link
+  let apkBlobToEmbed: Blob | File | undefined = apkFileBlob || undefined;
+  if (!apkBlobToEmbed && operation.downloadUrl) {
+    const driveFileId = extractDriveFileId(operation.downloadUrl);
+    const token = getDriveToken();
+    if (driveFileId && token) {
+      try {
+        const resp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(driveFileId)}?alt=media`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (resp.ok) {
+          apkBlobToEmbed = await resp.blob();
+        }
+      } catch {
+        // Fallback if network/token fails
+      }
+    }
+  }
+
+  if (apkBlobToEmbed) {
+    const apkName = `${product?.identifiant || 'app'}-v${operation.version || '1.0.0'}-release.apk`;
+    zip.file(`binaires/${apkName}`, apkBlobToEmbed);
+  }
+
   const summaryText = [
-    `APPFORGE STUDIO — DOSSIER DE LIVRAISON`,
-    `======================================`,
+    `APPFORGE STUDIO — DOSSIER DE LIVRAISON & APK RELEASE`,
+    `==================================================`,
     `Référence : ${operation.number}`,
     `Titre : ${operation.title}`,
     `Version : v${operation.version || '1.0.0'}`,
@@ -65,6 +100,7 @@ export async function generateDeliveryZipBlob(
     `Client : ${client?.name || 'Non spécifié'}`,
     `Produit : ${product?.name || 'Non spécifié'}`,
     `Projet source : ${project?.name || 'Aucun projet rattaché'}`,
+    `APK Release compilé inclus : ${apkBlobToEmbed ? 'Oui (binaires/*.apk)' : 'Non (référence URL uniquement)'}`,
     `Lien de téléchargement : ${operation.downloadUrl || 'Aucun'}`,
     `Date de création : ${operation.createdDay}`,
     ``,

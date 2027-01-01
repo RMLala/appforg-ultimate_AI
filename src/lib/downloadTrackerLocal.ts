@@ -68,6 +68,31 @@ function saveLocal(db: LocalTrackerDb): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
 }
 
+export function readLocalTrackerDb(): LocalTrackerDb {
+  return loadLocal();
+}
+
+export function saveLocalPublicBaseUrl(url: string): string {
+  const db = loadLocal();
+  const clean = String(url || '').trim().replace(/\/$/, '');
+  db.settings.publicBaseUrl = clean;
+  saveLocal(db);
+  return clean;
+}
+
+function isLocalhostLike(url: string): boolean {
+  const s = String(url || '').trim();
+  if (!s) return true;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'file:') return true;
+    const h = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local');
+  } catch {
+    return true;
+  }
+}
+
 function newLocalId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   return `${prefix}_${rand}`;
@@ -179,7 +204,9 @@ export const localDownloadTrackerApi = {
       events: db.events.slice(-250).reverse(),
       stats: computeStatsLocal(db),
       settings: db.settings,
-      detectedBaseUrl: db.settings.publicBaseUrl || '',
+      detectedBaseUrl: db.settings.publicBaseUrl && !isLocalhostLike(db.settings.publicBaseUrl)
+        ? db.settings.publicBaseUrl.replace(/\/$/, '')
+        : '',
     };
   },
 

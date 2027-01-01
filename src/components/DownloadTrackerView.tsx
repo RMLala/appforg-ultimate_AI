@@ -37,6 +37,9 @@ import { isCapacitorNative } from '../lib/backup';
 import type { CfApp, MemberRecord, ProductRecord } from '../types';
 import {
   downloadTrackerApi,
+  getConfiguredRemoteTrackerBaseUrl,
+  isLocalhostUrl,
+  resolvePublicTrackerBaseUrl,
   type TrackerApp,
   type TrackerBootstrapPayload,
   type TrackerEvent,
@@ -46,6 +49,7 @@ import {
   type TrackerRedirectMode,
   type TrackerStatsPayload,
 } from '../lib/downloadTrackerApi';
+import { saveLocalPublicBaseUrl } from '../lib/downloadTrackerLocal';
 import {
   connectDrive,
   disconnectDrive,
@@ -219,6 +223,9 @@ export function DownloadTrackerView({
   const [sRateLimit, setSRateLimit] = useState('40');
   const [sDefaultMode, setSDefaultMode] = useState<TrackerRedirectMode>('relay');
   const [savingSettings, setSavingSettings] = useState(false);
+  const [testingServer, setTestingServer] = useState(false);
+  const [serverTestMsg, setServerTestMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [syncingToServer, setSyncingToServer] = useState(false);
 
   // Confirm delete modal
   const [deleteTarget, setDeleteTarget] = useState<{
@@ -228,7 +235,8 @@ export function DownloadTrackerView({
   } | null>(null);
 
   const isNativeAndroid = isCapacitorNative();
-  const isLocalMode = !aiUser || isNativeAndroid;
+  const remoteBaseConfigured = Boolean(getConfiguredRemoteTrackerBaseUrl());
+  const isLocalMode = !aiUser || (isNativeAndroid && !remoteBaseConfigured);
 
   const autoSyncedCatalogueRef = useRef(false);
 
@@ -332,16 +340,38 @@ export function DownloadTrackerView({
   }, [filterAppId, filterFileId, filterVersion, filterStart, filterEnd, historyType, includeBots]);
 
   const baseUrl = useMemo(() => {
-    const fromSettings = data?.settings.publicBaseUrl?.trim();
-    if (fromSettings) return fromSettings.replace(/\/$/, '');
-    if (data?.detectedBaseUrl) return data.detectedBaseUrl.replace(/\/$/, '');
-    if (typeof window !== 'undefined') return window.location.origin;
-    return '';
+    return resolvePublicTrackerBaseUrl(
+      data?.settings.publicBaseUrl,
+      data?.detectedBaseUrl,
+      typeof window !== 'undefined' ? window.location.origin : ''
+    );
   }, [data]);
 
+  const hasValidShortServer = Boolean(baseUrl && !isLocalhostUrl(baseUrl));
+
   const shortUrlFor = useCallback(
-    (code: string) => `${baseUrl}/d/${encodeURIComponent(code)}`,
+    (code: string) => (baseUrl ? `${baseUrl}/d/${encodeURIComponent(code)}` : ''),
     [baseUrl]
+  );
+
+  const handleCopyShortLink = useCallback(
+    async (code: string) => {
+      if (!hasValidShortServer) {
+        notify(
+          'Lien court non partageable : aucun serveur public configuré (localhost ne fonctionne pas sur les autres appareils). Renseignez l’URL publique HTTPS dans Paramètres.',
+          'err'
+        );
+        return;
+      }
+      const target = `${baseUrl}/d/${encodeURIComponent(code)}`;
+      try {
+        await navigator.clipboard.writeText(target);
+        notify('Lien court copié dans le presse-papiers.', 'ok');
+      } catch {
+        notify('Impossible de copier automatiquement. Sélectionnez le lien manuellement.', 'info');
+      }
+    },
+    [baseUrl, hasValidShortServer, notify]
   );
 
   const appById = useMemo(
@@ -834,10 +864,17 @@ export function DownloadTrackerView({
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedUrl = sBaseUrl.trim().replace(/\/$/, '');
+    if (cleanedUrl && isLocalhostUrl(cleanedUrl)) {
+      notify('N’utilisez pas localhost ici : indiquez une URL HTTPS publique (ou laissez vide pour le mode local).', 'err');
+      return;
+    }
     setSavingSettings(true);
     try {
+      // Persist publicBaseUrl locally too so Android APK knows which remote server to contact across reloads
+      saveLocalPublicBaseUrl(cleanedUrl);
       await downloadTrackerApi.updateSettings(aiUser, {
-        publicBaseUrl: sBaseUrl.trim(),
+        publicBaseUrl: cleanedUrl,
         botProtectionEnabled: sBotProt,
         rateLimitPerMinute: Number(sRateLimit) || 40,
         defaultRedirectMode: sDefaultMode,
@@ -848,6 +885,50 @@ export function DownloadTrackerView({
       notify(err instanceof Error ? err.message : 'Sauvegarde impossible.', 'err');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleTestServerUrl = async () => {
+    const candidate = sBaseUrl.trim() || baseUrl;
+    setTestingServer(true);
+    setServerTestMsg(null);
+    try {
+      const res = await downloadTrackerApi.checkHealth(candidate);
+      setServerTestMsg({ ok: res.ok, text: res.message });
+      notify(res.message, res.ok ? 'ok' : 'err');
+    } finally {
+      setTestingServer(false);
+    }
+  };
+
+  const handleSyncLocalToServer = async () => {
+    const candidate = (sBaseUrl.trim() || getConfiguredRemoteTrackerBaseUrl()).replace(/\/$/, '');
+    if (!aiUser) {
+      notify('Connectez d’abord Google pour synchroniser vos liens vers le serveur.', 'err');
+      return;
+    }
+    if (!candidate || isLocalhostUrl(candidate)) {
+      notify('Renseignez et enregistrez d’abord une URL publique HTTPS valide.', 'err');
+      return;
+    }
+    setSyncingToServer(true);
+    try {
+      const health = await downloadTrackerApi.checkHealth(candidate);
+      if (!health.ok) {
+        notify(health.message, 'err');
+        return;
+      }
+      saveLocalPublicBaseUrl(candidate);
+      const result = await downloadTrackerApi.syncLocalToRemote(aiUser, candidate);
+      notify(
+        `Synchronisation terminée : ${result.appsCreated} app(s), ${result.filesCreated} fichier(s), ${result.linksCreated} lien(s) envoyé(s) sur le serveur.`,
+        'ok'
+      );
+      await loadBootstrap();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Synchronisation vers le serveur impossible.', 'err');
+    } finally {
+      setSyncingToServer(false);
     }
   };
 
@@ -960,17 +1041,24 @@ export function DownloadTrackerView({
       {isLocalMode && (
         <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2.5 text-xs text-amber-900 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
           <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[260px]">
-            <strong>{isNativeAndroid ? 'Mode APK Android :' : 'Mode local actif :'}</strong>{' '}
+            <strong>{isNativeAndroid ? 'Mode APK Android (serveur public non configuré) :' : 'Mode local actif :'}</strong>{' '}
             {isNativeAndroid
-              ? 'Google et Google Drive utilisent la connexion native Android. Les liens et fiches sont enregistrés localement sur cet appareil (les liens courts /d/code nécessitent un serveur web).'
-              : 'vous pouvez gérer vos applications et liens Google Drive immédiatement. Connectez Google pour activer le serveur de liens courts /d/code, le filtrage anti-bot et le parcours Google Drive.'}
+              ? 'aucun serveur public n’est encore renseigné. Les liens courts /d/code ne peuvent pas fonctionner sur https://localhost : configurez l’URL HTTPS de votre serveur web ou Worker Cloudflare dans Paramètres.'
+              : 'vous pouvez gérer vos applications et fichiers Google Drive immédiatement. Connectez Google pour activer le serveur de liens courts /d/code et le filtrage anti-bot.'}
           </div>
-          {!aiUser && (
-            <Button size="sm" variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
-              <Cloud className="h-3.5 w-3.5" />
-              {aiAuthBusy ? 'Connexion…' : 'Se connecter avec Google'}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {isNativeAndroid && (
+              <Button size="sm" variant="secondary" onClick={() => setTab('settings')}>
+                Configurer le serveur
+              </Button>
+            )}
+            {!aiUser && (
+              <Button size="sm" variant="primary" disabled={aiAuthBusy} onClick={() => void onSignInAi()}>
+                <Cloud className="h-3.5 w-3.5" />
+                {aiAuthBusy ? 'Connexion…' : 'Se connecter avec Google'}
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1408,7 +1496,6 @@ export function DownloadTrackerView({
               {filteredFiles.map((file) => {
                 const appRow = appById.get(file.appId);
                 const fileLinks = (data?.links || []).filter((l) => l.fileId === file.id);
-                const hasServerBase = Boolean(!isLocalMode || data?.settings.publicBaseUrl?.trim());
                 return (
                   <div
                     key={file.id}
@@ -1526,7 +1613,6 @@ export function DownloadTrackerView({
                       <div className="mt-2.5 divide-y divide-slate-100 border-t border-slate-100 pt-2 dark:divide-slate-800 dark:border-slate-800">
                         {fileLinks.map((lnk) => {
                           const shortUrl = shortUrlFor(lnk.code);
-                          const shareableUrl = shortUrl;
                           return (
                             <div
                               key={lnk.id}
@@ -1535,23 +1621,24 @@ export function DownloadTrackerView({
                               <div className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-[200px]">
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                   <span className="font-mono font-semibold text-blue-700 break-all dark:text-blue-300">
-                                    {hasServerBase ? shortUrl : `/d/${lnk.code}`}
+                                    {hasValidShortServer ? shortUrl : `/d/${lnk.code}`}
                                   </span>
-                                  <StatusLabel label={lnk.active ? 'Actif' : 'Inactif'} />
+                                  <StatusLabel label={hasValidShortServer ? (lnk.active ? 'Actif' : 'Inactif') : 'Serveur requis'} />
                                 </div>
-                                {!hasServerBase && file.directDownloadUrl && (
-                                  <div className="mt-0.5 break-all font-mono text-[10px] text-slate-500">
-                                    Lien Drive direct : {file.directDownloadUrl}
+                                {!hasValidShortServer && (
+                                  <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400">
+                                    Local uniquement (localhost ne fonctionne pas hors de cet appareil). Renseignez l’URL publique HTTPS dans Paramètres pour activer ce lien court.
                                   </div>
                                 )}
                               </div>
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <Button size="sm" variant="primary" onClick={() => void copyText(shareableUrl)}>
-                                  <Copy className="h-3.5 w-3.5" /> Copier
-                                </Button>
-                                {!hasServerBase && (
-                                  <Button size="sm" variant="secondary" onClick={() => void copyText(`/d/${lnk.code}`)}>
-                                    /d/{lnk.code}
+                                {hasValidShortServer ? (
+                                  <Button size="sm" variant="primary" onClick={() => void handleCopyShortLink(lnk.code)}>
+                                    <Copy className="h-3.5 w-3.5" /> Copier
+                                  </Button>
+                                ) : (
+                                  <Button size="sm" variant="primary" onClick={() => setTab('settings')}>
+                                    Configurer serveur
                                   </Button>
                                 )}
                                 <Button size="sm" variant="secondary" onClick={() => openStatsForLink(lnk)}>
@@ -1611,8 +1698,7 @@ export function DownloadTrackerView({
                 const file = fileById.get(link.fileId);
                 const appRow = appById.get(link.appId);
                 const st = linkStatById.get(link.id);
-                const hasServerBase = Boolean(!isLocalMode || data?.settings.publicBaseUrl?.trim());
-                const fullUrl = hasServerBase ? shortUrlFor(link.code) : (file?.directDownloadUrl || shortUrlFor(link.code));
+                const shortUrl = shortUrlFor(link.code);
                 return (
                   <div
                     key={link.id}
@@ -1626,15 +1712,21 @@ export function DownloadTrackerView({
                           </span>
                           <span className="text-xs text-slate-500">{appRow?.name || '—'}</span>
                           <span className="font-mono text-xs text-slate-500">v{file?.version || '—'}</span>
-                          <StatusLabel label={link.active ? 'Actif' : 'Inactif'} />
+                          <StatusLabel label={hasValidShortServer ? (link.active ? 'Actif' : 'Inactif') : 'Serveur requis'} />
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
                           <span className="font-mono font-semibold text-blue-700 dark:text-blue-300">
                             /d/{link.code}
                           </span>
-                          <span className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            {fullUrl}
-                          </span>
+                          {hasValidShortServer ? (
+                            <span className="break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              {shortUrl}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                              Aucun serveur public configuré (localhost est inutilisable hors de l’appareil).
+                            </span>
+                          )}
                         </div>
                         <div className="mt-2 grid grid-cols-3 gap-2 rounded-lg bg-slate-50 p-2 text-center text-[11px] sm:max-w-md dark:bg-slate-800/70">
                           <div>
@@ -1658,17 +1750,23 @@ export function DownloadTrackerView({
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Button size="sm" variant="primary" onClick={() => void copyText(fullUrl)}>
+                        <Button size="sm" variant="primary" onClick={() => void handleCopyShortLink(link.code)}>
                           <Copy className="h-3.5 w-3.5" /> Copier
                         </Button>
-                        <a
-                          href={fullUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" /> Tester
-                        </a>
+                        {hasValidShortServer ? (
+                          <a
+                            href={shortUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" /> Tester
+                          </a>
+                        ) : (
+                          <Button size="sm" variant="secondary" onClick={() => setTab('settings')}>
+                            Configurer serveur
+                          </Button>
+                        )}
                         <Button size="sm" variant="secondary" onClick={() => openStatsForLink(link)}>
                           <BarChart3 className="h-3.5 w-3.5" /> Statistiques
                         </Button>
@@ -2018,15 +2116,26 @@ export function DownloadTrackerView({
           >
             <form className="space-y-3" onSubmit={(e) => void handleSaveSettings(e)}>
               <Field
-                label="URL publique du serveur (optionnel)"
-                hint="Ex : https://dl.votredomaine.com — sinon l’adresse actuelle est détectée automatiquement."
+                label="URL publique du serveur de liens courts (HTTPS)"
+                hint="Obligatoire depuis l’APK Android pour que /d/code fonctionne sur tous les téléphones (ne jamais mettre localhost)."
               >
                 <Input
                   value={sBaseUrl}
                   onChange={(e) => setSBaseUrl(e.target.value)}
-                  placeholder="https://..."
+                  placeholder="https://dl.votredomaine.com"
                 />
               </Field>
+              {serverTestMsg && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    serverTestMsg.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200'
+                      : 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-200'
+                  }`}
+                >
+                  {serverTestMsg.text}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2.5">
                 <Field label="Limite par minute (par visiteur)">
                   <Input
@@ -2055,11 +2164,23 @@ export function DownloadTrackerView({
                 />
                 Activer le filtrage automatique des robots et aperçus de liens (WhatsApp, Telegram, crawlers)
               </label>
-              {canWrite && (
-                <Button type="submit" variant="primary" size="sm" disabled={savingSettings}>
-                  {savingSettings ? 'Enregistrement…' : 'Enregistrer les paramètres'}
+              <div className="flex flex-wrap gap-2">
+                {canWrite && (
+                  <Button type="submit" variant="primary" size="sm" disabled={savingSettings}>
+                    {savingSettings ? 'Enregistrement…' : 'Enregistrer les paramètres'}
+                  </Button>
+                )}
+                <Button type="button" variant="secondary" size="sm" disabled={testingServer} onClick={() => void handleTestServerUrl()}>
+                  <RefreshCw className={`h-3.5 w-3.5 ${testingServer ? 'animate-spin' : ''}`} />
+                  Tester le serveur
                 </Button>
-              )}
+                {canWrite && aiUser && (
+                  <Button type="button" variant="secondary" size="sm" disabled={syncingToServer} onClick={() => void handleSyncLocalToServer()}>
+                    <Upload className="h-3.5 w-3.5" />
+                    {syncingToServer ? 'Synchronisation…' : 'Synchroniser liens locaux'}
+                  </Button>
+                )}
+              </div>
             </form>
           </SectionCard>
 

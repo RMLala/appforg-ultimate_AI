@@ -21,6 +21,7 @@ import {
 } from '../server/downloadTrackerStore';
 import { registerDownloadTrackerRoutes } from '../server/downloadTrackerRoutes';
 import { parseFileMetadataFromName } from '../src/lib/driveTracker';
+import { isLocalhostUrl, resolvePublicTrackerBaseUrl } from '../src/lib/downloadTrackerApi';
 
 async function run() {
   // 1. Google Drive ID extraction
@@ -132,13 +133,31 @@ async function run() {
       const fileJson = (await fileResp.json()) as { link: { code: string } };
       assert.equal(fileJson.link.code, 'mada-v21');
 
-      // Human click on /d/mada-v21
+      // Public health check endpoint & localhost non-leakage
+      const healthResp = await fetch(`${base}/api/tracker/health`);
+      assert.equal(healthResp.status, 200);
+      const healthJson = (await healthResp.json()) as { ok: boolean; service: string; detectedBaseUrl: string };
+      assert.equal(healthJson.ok, true);
+      assert.equal(healthJson.service, 'appforge-download-tracker');
+      assert.equal(healthJson.detectedBaseUrl, '');
+
+      // CORS preflight for Capacitor Android WebView origin (https://localhost)
+      const corsResp = await fetch(`${base}/api/tracker/bootstrap`, {
+        method: 'OPTIONS',
+        headers: { Origin: 'https://localhost' },
+      });
+      assert.equal(corsResp.status, 204);
+      assert.equal(corsResp.headers.get('access-control-allow-origin'), 'https://localhost');
+
+      // Human click on /d/mada-v21 (must hide Google Drive branding/links)
       const clickResp = await fetch(`${base}/d/mada-v21`, {
         headers: { 'User-Agent': humanUa },
       });
       assert.equal(clickResp.status, 200);
       const clickHtml = await clickResp.text();
       assert.equal(clickHtml.includes('Mada Courses Android'), true);
+      assert.equal(clickHtml.includes('drive.google.com'), false);
+      assert.equal(clickHtml.includes('Google Drive'), false);
 
       // Human download request on /d/mada-v21/download -> 302 to Google Drive
       const dlResp = await fetch(`${base}/d/mada-v21/download`, {
@@ -209,6 +228,17 @@ async function run() {
     ]
   );
   assert.equal(parsedMatched.matchedAppId, 'app_biz');
+
+  // 9. Never allow localhost/capacitor origin as public short-link base URL
+  assert.equal(isLocalhostUrl('https://localhost'), true);
+  assert.equal(isLocalhostUrl('http://localhost:3000'), true);
+  assert.equal(isLocalhostUrl('capacitor://localhost'), true);
+  assert.equal(isLocalhostUrl('https://127.0.0.1:8080'), true);
+  assert.equal(isLocalhostUrl('https://dl.appforge.mg'), false);
+  assert.equal(resolvePublicTrackerBaseUrl('', '', 'https://localhost'), '');
+  assert.equal(resolvePublicTrackerBaseUrl('', 'https://localhost', 'https://localhost'), '');
+  assert.equal(resolvePublicTrackerBaseUrl('', 'https://dl.appforge.mg/', 'https://localhost'), 'https://dl.appforge.mg');
+  assert.equal(resolvePublicTrackerBaseUrl('https://cdn.appforge.mg/', '', 'https://localhost'), 'https://cdn.appforge.mg');
 
   console.log('ALL DOWNLOAD TRACKER TESTS PASSED');
 }

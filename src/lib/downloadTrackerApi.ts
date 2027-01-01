@@ -1,9 +1,62 @@
 import type { User } from 'firebase/auth';
 import { isCapacitorNative } from './backup';
-import { localDownloadTrackerApi } from './downloadTrackerLocal';
+import { localDownloadTrackerApi, readLocalTrackerDb } from './downloadTrackerLocal';
+
+export function isLocalhostUrl(raw: string): boolean {
+  const s = String(raw || '').trim();
+  if (!s) return true;
+  try {
+    const parsed = new URL(s);
+    if (parsed.protocol === 'capacitor:' || parsed.protocol === 'file:') return true;
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return true;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return (
+      !host ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    );
+  } catch {
+    return true;
+  }
+}
+
+export function resolvePublicTrackerBaseUrl(
+  settingsBaseUrl?: string,
+  detectedBaseUrl?: string,
+  browserOrigin?: string
+): string {
+  for (const candidate of [settingsBaseUrl, detectedBaseUrl, browserOrigin]) {
+    const clean = String(candidate || '').trim().replace(/\/$/, '');
+    if (clean && !isLocalhostUrl(clean)) return clean;
+  }
+  return '';
+}
+
+export function getConfiguredRemoteTrackerBaseUrl(): string {
+  if (typeof localStorage === 'undefined') return '';
+  try {
+    const db = readLocalTrackerDb();
+    const candidate = String(db.settings.publicBaseUrl || '').trim().replace(/\/$/, '');
+    if (!candidate || isLocalhostUrl(candidate)) return '';
+    return candidate.startsWith('https://') ? candidate : '';
+  } catch {
+    return '';
+  }
+}
+
+function getRemoteApiOrigin(): string {
+  if (!isCapacitorNative()) return '';
+  return getConfiguredRemoteTrackerBaseUrl();
+}
 
 function useRemoteServer(user: User | null): user is User {
-  return Boolean(user && !isCapacitorNative());
+  if (!user) return false;
+  if (!isCapacitorNative()) return true;
+  return Boolean(getConfiguredRemoteTrackerBaseUrl());
 }
 
 export type TrackerEventType = 'click' | 'download_request' | 'verified_complete' | 'bot_blocked';
@@ -175,7 +228,9 @@ async function authHeaders(user: User): Promise<Record<string, string>> {
 
 async function trackerRequest<T>(user: User, path: string, init: RequestInit = {}): Promise<T> {
   const headers = await authHeaders(user);
-  const resp = await fetch(path, {
+  const origin = getRemoteApiOrigin();
+  const url = origin ? `${origin}${path}` : path;
+  const resp = await fetch(url, {
     ...init,
     headers: {
       ...headers,
@@ -364,7 +419,8 @@ export const downloadTrackerApi = {
       return;
     }
     const token = await user.getIdToken();
-    const resp = await fetch(`/api/tracker/export/events-csv${toQuery(filter)}`, {
+    const origin = getRemoteApiOrigin();
+    const resp = await fetch(`${origin}/api/tracker/export/events-csv${toQuery(filter)}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!resp.ok) throw new Error('Export CSV impossible.');
@@ -377,5 +433,153 @@ export const downloadTrackerApi = {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  },
+
+  checkHealth: async (baseUrl: string): Promise<{ ok: boolean; detectedBaseUrl: string; message: string }> => {
+    const clean = String(baseUrl || '').trim().replace(/\/$/, '');
+    if (!clean) {
+      return { ok: false, detectedBaseUrl: '', message: 'Renseignez une URL HTTPS publique (ex : https://votre-serveur.run.app).' };
+    }
+    if (isLocalhostUrl(clean)) {
+      return {
+        ok: false,
+        detectedBaseUrl: '',
+        message: 'Une adresse localhost ne fonctionne pas hors de cet appareil. Utilisez un domaine ou une URL HTTPS publique.',
+      };
+    }
+    try {
+      const resp = await fetch(`${clean}/api/tracker/health`, { method: 'GET' });
+      if (!resp.ok) {
+        return {
+          ok: false,
+          detectedBaseUrl: '',
+          message: `Le serveur a répondu HTTP ${resp.status} sur /api/tracker/health.`,
+        };
+      }
+      const json = (await resp.json()) as { ok?: boolean; service?: string; detectedBaseUrl?: string };
+      if (!json?.ok || json.service !== 'appforge-download-tracker') {
+        return {
+          ok: false,
+          detectedBaseUrl: '',
+          message: 'Cette URL ne répond pas comme un serveur AppForge Download Tracker.',
+        };
+      }
+      return {
+        ok: true,
+        detectedBaseUrl: json.detectedBaseUrl || clean,
+        message: 'Serveur public joignable et prêt à servir vos liens courts /d/code.',
+      };
+    } catch {
+      return {
+        ok: false,
+        detectedBaseUrl: '',
+        message: 'Serveur injoignable (vérifiez l’URL HTTPS, le réseau et que le backend est démarré).',
+      };
+    }
+  },
+
+  syncLocalToRemote: async (
+    user: User,
+    baseUrl: string
+  ): Promise<{ appsCreated: number; filesCreated: number; linksCreated: number }> => {
+    const clean = String(baseUrl || '').trim().replace(/\/$/, '');
+    if (!clean || isLocalhostUrl(clean)) {
+      throw new Error('Configurez d’abord une URL publique HTTPS valide.');
+    }
+    const localDb = readLocalTrackerDb();
+    const headers = await authHeaders(user);
+    const call = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+      const r = await fetch(`${clean}${path}`, {
+        ...init,
+        headers: { ...headers, ...(init.headers || {}) },
+      });
+      if (!r.ok) {
+        let msg = `Erreur serveur (${r.status})`;
+        try {
+          const j = (await r.json()) as { error?: string };
+          if (j?.error) msg = j.error;
+        } catch {
+          // keep default
+        }
+        throw new Error(msg);
+      }
+      return (await r.json()) as T;
+    };
+
+    const remote = await call<TrackerBootstrapPayload>('/api/tracker/bootstrap');
+    const appIdMap = new Map<string, string>();
+    const remoteAppBySlug = new Map(remote.apps.map((a) => [a.slug.toLowerCase(), a]));
+    let appsCreated = 0;
+
+    for (const app of localDb.apps) {
+      const existing = remoteAppBySlug.get(app.slug.toLowerCase());
+      if (existing) {
+        appIdMap.set(app.id, existing.id);
+        continue;
+      }
+      const created = await call<{ app: TrackerApp }>('/api/tracker/apps', {
+        method: 'POST',
+        body: JSON.stringify({ name: app.name, slug: app.slug, description: app.description, active: app.active }),
+      });
+      appIdMap.set(app.id, created.app.id);
+      remoteAppBySlug.set(created.app.slug.toLowerCase(), created.app);
+      appsCreated += 1;
+    }
+
+    const fileIdMap = new Map<string, string>();
+    const remoteFileByKey = new Map(
+      remote.files.map((f) => [`${f.appId}|${f.driveFileId}|${f.version}`.toLowerCase(), f])
+    );
+    let filesCreated = 0;
+
+    for (const f of localDb.files) {
+      const remoteAppId = appIdMap.get(f.appId);
+      if (!remoteAppId) continue;
+      const key = `${remoteAppId}|${f.driveFileId}|${f.version}`.toLowerCase();
+      const existing = remoteFileByKey.get(key);
+      if (existing) {
+        fileIdMap.set(f.id, existing.id);
+        continue;
+      }
+      const created = await call<{ file: TrackerFile; link: TrackerLink | null }>('/api/tracker/files', {
+        method: 'POST',
+        body: JSON.stringify({
+          appId: remoteAppId,
+          name: f.name,
+          version: f.version,
+          fileType: f.fileType,
+          driveShareUrl: f.driveShareUrl,
+          streamUrl: f.streamUrl || undefined,
+          sizeBytes: f.sizeBytes,
+          notes: f.notes,
+          autoCreateLink: false,
+        }),
+      });
+      fileIdMap.set(f.id, created.file.id);
+      remoteFileByKey.set(key, created.file);
+      filesCreated += 1;
+    }
+
+    const existingCodes = new Set(remote.links.map((l) => l.code.toLowerCase()));
+    let linksCreated = 0;
+    for (const lnk of localDb.links) {
+      if (existingCodes.has(lnk.code.toLowerCase())) continue;
+      const remoteFileId = fileIdMap.get(lnk.fileId);
+      if (!remoteFileId) continue;
+      await call<{ link: TrackerLink }>('/api/tracker/links', {
+        method: 'POST',
+        body: JSON.stringify({
+          fileId: remoteFileId,
+          code: lnk.code,
+          label: lnk.label,
+          redirectMode: lnk.redirectMode,
+          active: lnk.active,
+        }),
+      });
+      existingCodes.add(lnk.code.toLowerCase());
+      linksCreated += 1;
+    }
+
+    return { appsCreated, filesCreated, linksCreated };
   },
 };
