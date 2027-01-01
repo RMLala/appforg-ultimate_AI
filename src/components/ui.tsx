@@ -26,6 +26,7 @@ export function Button({
   size = 'md',
   type = 'button',
   disabled = false,
+  wrap = false,
   className = '',
   title,
 }: {
@@ -35,11 +36,13 @@ export function Button({
   size?: 'sm' | 'md';
   type?: 'button' | 'submit' | 'reset';
   disabled?: boolean;
+  wrap?: boolean;
   className?: string;
   title?: string;
 }) {
-  const base =
-    'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed';
+  const base = `inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
+    wrap ? 'whitespace-normal text-center leading-snug' : 'whitespace-nowrap shrink-0'
+  }`;
   const sizes = size === 'sm' ? 'px-2.5 py-1.5 text-xs' : 'px-3.5 py-2 text-sm';
   const variants = {
     primary: 'btn-accent-primary text-white',

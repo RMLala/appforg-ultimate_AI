@@ -93,18 +93,18 @@ const TOPICS: GuideTopic[] = [
   },
   {
     id: 'd1_external',
-    title: 'OWNER MASTER libre, Essais 7j actifs et suppression avec audit',
+    title: 'Règles V3, Licences commerciales, OWNER MASTER et Essais 7j',
     category: 'Licences, Cloud D1',
     summary:
-      'Suivez tous les essais 7 jours actifs par application, créez des licences OWNER MASTER sans aucune exigence obligatoire, et supprimez définitivement devis, commandes, factures ou licences révoquées avec traçabilité.',
+      'Consultez la politique AppForge V3 complète de A à Z dans Licences Cloud → Politique V3 : licences clients avec paiement confirmé, OWNER MASTER ou test interne exemptés, essais 7 jours serveur et sauvegarde sécurisée des codes.',
     steps: [
-      'OWNER MASTER et licences libres : aucune exigence obligatoire (application catalogue, client, devis ou preuve de paiement ne sont pas requis).',
-      'Tableau des essais 7j actifs : l’onglet « Essais 7 j » regroupe les essais par application et affiche la date de début, la date d’expiration et le temps restant.',
-      'Suppression définitive et historique : les licences révoquées disposent d’un bouton Supprimer dédié et d’un bouton « Purger révoquées », avec mention automatique (clé, titulaire, statut, motif) dans le Journal d’audit.',
-      'Les devis, commandes et factures peuvent aussi être supprimés directement (les numéros de téléphone clients sont optionnels partout).',
+      'Licences commerciales (mensuelle, annuelle, à vie) sur Cloudflare D1 : exigent une application enregistrée, un client titulaire, un mode V3 compatible, une référence et un paiement confirmé.',
+      'OWNER MASTER, test 24 h (test_day) et attribution directe/gratuite : dispensés de paiement client ; le Worker reçoit automatiquement la référence d’exemption et le mode owner_master si applicable.',
+      'Conservation des codes (hash SHA-256 côté D1) : copiez ou sauvegardez immédiatement les codes émis (sauvegarde JSON / Download/backup) car le Worker ne stocke que le hash.',
+      'Tableau des essais 7j actifs et suppression auditée : l’onglet « Essais 7 j » suit startedAt/expiresAt serveur, et toute suppression de licence révoquée est inscrite au Journal d’audit.',
     ],
     targetRoute: 'licences',
-    actionLabel: 'Ouvrir Licences Cloud',
+    actionLabel: 'Ouvrir Licences Cloud et Politique V3',
   },
   {
     id: 'cdc_annexe',
@@ -197,7 +197,7 @@ export function GuideView({
             </span>
           </div>
           <h2 className="mt-1 text-lg font-bold text-slate-900 dark:text-slate-100">
-            Guide utilisateur & bonnes pratiques métier
+            Guide utilisateur et bonnes pratiques métier
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             Opérateur local actif : <strong>{member.name}</strong> ({member.role}). Retrouvez l’activation V3.1, la synchronisation Cloudflare D1 multi-applications, la protection anti-suppression et le parcours commercial complet.
@@ -211,8 +211,8 @@ export function GuideView({
         {[
           { icon: Sparkles, title: 'Conception + IA', text: 'Pré-remplissage intelligent du cahier des charges (Google requis uniquement pour l’IA).', route: 'conception' as RouteId },
           { icon: FileCheck2, title: 'Devis + Annexe CDC', text: 'Liaison directe du cahier des charges dans le PDF et le partage.', route: 'ventes' as RouteId },
-          { icon: Printer, title: 'PDF multi-pages & Partage', text: 'Impression A4 complète, HTML autonome, WhatsApp, Messenger & Texte.', route: 'ventes' as RouteId },
-          { icon: ShieldCheck, title: 'Cloudflare D1 & Coffre PIN', text: 'Toutes vos licences D1 visibles et modifiables + sauvegarde Download/backup.', route: 'licences' as RouteId },
+          { icon: Printer, title: 'PDF multi-pages et Partage', text: 'Impression A4 complète, HTML autonome, WhatsApp, Messenger et Texte.', route: 'ventes' as RouteId },
+          { icon: ShieldCheck, title: 'Cloudflare D1 et Coffre PIN', text: 'Toutes vos licences D1 visibles et modifiables + sauvegarde Download/backup.', route: 'licences' as RouteId },
         ].map((card) => {
           const Icon = card.icon;
           return (
@@ -256,7 +256,7 @@ export function GuideView({
       </div>
 
       {/* Shortcuts & Icons Reference */}
-      <SectionCard title="Raccourcis clavier & icônes rapides" subtitle="Gagnez du temps au quotidien">
+      <SectionCard title="Raccourcis clavier et icônes rapides" subtitle="Gagnez du temps au quotidien">
         <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
           <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
             <Search className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />

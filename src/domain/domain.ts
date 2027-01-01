@@ -658,6 +658,9 @@ export function validateLicenseEmission(params: {
   licenseMode: LicenseMode;
   maxDevices: number;
   paymentReference?: string;
+  paymentConfirmed?: boolean;
+  clientName?: string;
+  requireClientForCommercial?: boolean;
   freeDirect?: boolean;
 }): string | null {
   const isOwner = params.plan === 'owner' || params.licenseMode === 'owner_master';
@@ -673,12 +676,18 @@ export function validateLicenseEmission(params: {
   if (!isOwner && params.product && params.product.status !== 'actif') {
     return 'Le produit sélectionné est inactif.';
   }
+  if (!isInternal && params.requireClientForCommercial && !String(params.clientName || '').trim()) {
+    return 'Le client ou nom du titulaire est obligatoire pour une licence commerciale client.';
+  }
   const cap = isOwner ? 10 : Math.min(10, Math.max(1, params.product?.maxDevices || 10));
   if (!Number.isInteger(params.maxDevices) || params.maxDevices < 1 || params.maxDevices > cap) {
     return `Le nombre d’appareils doit être compris entre 1 et ${cap}${isOwner ? '.' : ' (plafond produit).'}`;
   }
   if (!isInternal && !String(params.paymentReference || '').trim()) {
     return 'Une référence de paiement confirmé est requise pour une licence commerciale (ou cochez « Attribution directe / gratuite »).';
+  }
+  if (!isInternal && params.paymentConfirmed === false) {
+    return 'Le paiement doit être confirmé pour émettre une licence commerciale client.';
   }
   if (!isOwner && params.licenseMode === 'collaborative' && params.product) {
     if (!params.product.cloudEnabled || !params.product.workspaceEnabled || !params.product.collaborationEnabled || (params.product.maxUsers || 1) < 2) {
@@ -736,8 +745,15 @@ export function auditV3Compliance(state: Pick<WorkspaceState, 'products' | 'lice
     return !prod.cloudEnabled || !prod.workspaceEnabled || !prod.collaborationEnabled || (prod.maxUsers || 1) < 2;
   });
 
+  const badOwnerLicenses = activeLicenses.filter(
+    (l) => l.type === 'owner' && l.licenseMode !== 'owner_master'
+  );
+
   const badDeviceCaps = activeLicenses.filter((l) => {
-    const cap = state.products.find((p) => p.id === l.productId || p.identifiant === l.productCode)?.maxDevices || 10;
+    const isOwner = l.type === 'owner' || l.licenseMode === 'owner_master';
+    const cap = isOwner
+      ? 10
+      : state.products.find((p) => p.id === l.productId || p.identifiant === l.productCode)?.maxDevices || 10;
     return l.maxDevices < 1 || l.maxDevices > Math.min(10, cap);
   });
 
@@ -752,7 +768,7 @@ export function auditV3Compliance(state: Pick<WorkspaceState, 'products' | 'lice
   return [
     {
       id: 'v3-product-policy',
-      label: 'Politiques Cloud & Collaboration par produit',
+      label: 'Politiques Cloud et Collaboration par produit',
       ok: invalidProducts.length === 0,
       detail:
         invalidProducts.length === 0
@@ -770,12 +786,12 @@ export function auditV3Compliance(state: Pick<WorkspaceState, 'products' | 'lice
     },
     {
       id: 'v3-collab-mode',
-      label: 'Licences collaboratives alignées sur le produit',
-      ok: badCollabLicenses.length === 0,
+      label: 'Licences collaboratives et règle OWNER MASTER',
+      ok: badCollabLicenses.length === 0 && badOwnerLicenses.length === 0,
       detail:
-        badCollabLicenses.length === 0
-          ? 'Toutes les licences collaboratives pointent vers un produit éligible.'
-          : `${badCollabLicenses.length} licence(s) collaborative(s) sur produit sans politique active.`,
+        badCollabLicenses.length === 0 && badOwnerLicenses.length === 0
+          ? 'Toutes les licences collaboratives et OWNER MASTER sont conformes.'
+          : `${badCollabLicenses.length} collaborative(s) hors politique, ${badOwnerLicenses.length} owner incohérente(s).`,
     },
     {
       id: 'v3-device-caps',

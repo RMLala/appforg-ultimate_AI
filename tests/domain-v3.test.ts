@@ -37,6 +37,7 @@ import {
 import { buildAntiSuppressionMergedBackup, buildWorkspaceBackupJson, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
 import {
   buildCreateCfLicensePayloads,
+  CloudflareError,
   isMaskedLicenseCode,
   normalizeCfApp,
   normalizeCfLicense,
@@ -1022,12 +1023,162 @@ async function runStoreTests() {
     licenseMode: 'individual',
     maxDevices: 3,
     paymentReference: '',
+    freeDirect: true,
   });
   assert.equal(cfOptionalPayloads.primary.productId, 'APPFORGE-STUDIO');
-  assert.equal(cfOptionalPayloads.primary.customerName, 'Titulaire libre');
+  assert.equal(cfOptionalPayloads.primary.customerName, 'Attribution directe');
   assert.equal(cfOptionalPayloads.primary.paymentReference, 'GRATUIT-DIRECT');
   assert.equal(cfOptionalPayloads.primary.freeDirect, true);
   assert.equal(cfOptionalPayloads.primary.paymentConfirmed, true);
+  assert.equal(cfOptionalPayloads.primary.paymentStatus, 'confirmed');
+
+  // Commercial client license MUST transmit paymentConfirmed: true + paymentStatus: 'confirmed' (mvola-667 / CAPILLAIRE)
+  const cfCommercialPayloads = buildCreateCfLicensePayloads({
+    productId: 'capillaire',
+    customerName: 'Test',
+    plan: 'annual',
+    licenseMode: 'individual',
+    maxDevices: 3,
+    paymentReference: 'mvola-667',
+    paymentConfirmed: true,
+    freeDirect: false,
+  });
+  assert.equal(cfCommercialPayloads.primary.productId, 'CAPILLAIRE');
+  assert.equal(cfCommercialPayloads.primary.customerName, 'Test');
+  assert.equal(cfCommercialPayloads.primary.paymentReference, 'mvola-667');
+  assert.equal(cfCommercialPayloads.primary.paymentConfirmed, true);
+  assert.equal(cfCommercialPayloads.primary.paymentStatus, 'confirmed');
+  assert.equal(cfCommercialPayloads.primary.freeDirect, undefined);
+
+  // Commercial client license without client, reference or confirmed payment MUST reject cleanly
+  assert.throws(
+    () =>
+      buildCreateCfLicensePayloads({
+        productId: 'CAPILLAIRE',
+        customerName: '',
+        plan: 'annual',
+        licenseMode: 'individual',
+        maxDevices: 3,
+        paymentReference: 'mvola-667',
+        paymentConfirmed: true,
+      }),
+    CloudflareError
+  );
+  assert.throws(
+    () =>
+      buildCreateCfLicensePayloads({
+        productId: 'CAPILLAIRE',
+        customerName: 'Test',
+        plan: 'annual',
+        licenseMode: 'individual',
+        maxDevices: 3,
+        paymentReference: '',
+        paymentConfirmed: true,
+      }),
+    CloudflareError
+  );
+  assert.throws(
+    () =>
+      buildCreateCfLicensePayloads({
+        productId: 'CAPILLAIRE',
+        customerName: 'Test',
+        plan: 'annual',
+        licenseMode: 'individual',
+        maxDevices: 3,
+        paymentReference: 'mvola-667',
+        paymentConfirmed: false,
+      }),
+    CloudflareError
+  );
+
+  // validateLicenseEmission V3 commercial strictness vs owner/freeDirect exemptions
+  const sampleApp = {
+    identifiant: 'CAPILLAIRE',
+    cloudEnabled: true,
+    workspaceEnabled: false,
+    collaborationEnabled: false,
+    maxUsers: 1,
+    maxDevices: 3,
+    status: 'actif' as const,
+  };
+  assert.ok(
+    validateLicenseEmission({
+      product: sampleApp,
+      plan: 'annual',
+      licenseMode: 'individual',
+      maxDevices: 3,
+      paymentReference: 'mvola-667',
+      paymentConfirmed: true,
+      clientName: '',
+      requireClientForCommercial: true,
+    })
+  );
+  assert.ok(
+    validateLicenseEmission({
+      product: sampleApp,
+      plan: 'annual',
+      licenseMode: 'individual',
+      maxDevices: 3,
+      paymentReference: 'mvola-667',
+      paymentConfirmed: false,
+      clientName: 'Test',
+      requireClientForCommercial: true,
+    })
+  );
+  assert.equal(
+    validateLicenseEmission({
+      product: sampleApp,
+      plan: 'annual',
+      licenseMode: 'individual',
+      maxDevices: 3,
+      paymentReference: 'mvola-667',
+      paymentConfirmed: true,
+      clientName: 'Test',
+      requireClientForCommercial: true,
+    }),
+    null
+  );
+  assert.equal(
+    validateLicenseEmission({
+      plan: 'owner',
+      licenseMode: 'owner_master',
+      maxDevices: 10,
+      freeDirect: true,
+    }),
+    null
+  );
+
+  // auditV3Compliance flags owner license without owner_master
+  const badOwnerAudit = auditV3Compliance({
+    products: [],
+    payments: [],
+    licenses: [
+      {
+        id: 'bad-own-1',
+        number: 'LIC-BAD-OWN',
+        licenseKey: 'AF-BAD-1',
+        productId: 'p1',
+        productCode: 'CAPILLAIRE',
+        productName: 'Capillaire',
+        clientId: 'owner-1',
+        type: 'owner',
+        licenseMode: 'individual',
+        status: 'active',
+        maxDevices: 10,
+        devices: [],
+        cloudEnabled: true,
+        cloudQuotaBytes: 100 * 1024 * 1024,
+        cloudRequestsDay: 10000,
+        features: [],
+        issuedAt: '2027-01-01',
+        expiresAt: 'permanente',
+        workerSynced: false,
+        notes: '',
+        history: [],
+      },
+    ],
+  });
+  assert.equal(badOwnerAudit.find((c) => c.id === 'v3-collab-mode')?.ok, false);
 
   await store.deleteLicenseRecord(admin, freeAnnualOptional.id);
 

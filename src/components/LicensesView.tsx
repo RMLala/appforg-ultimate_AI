@@ -1132,7 +1132,7 @@ export function LicensesView({
             { id: 'cf_trials', label: 'Essais 7 j', count: activeTrialsCount },
             { id: 'renewals', label: 'Renouvellements', count: expiringLicensesList.length + inactiveClientsList.length },
             { id: 'auth', label: 'Connexion Worker' },
-            { id: 'rules', label: 'Règles V3' },
+            { id: 'rules', label: 'Politique V3' },
           ]}
         />
         <div className="flex flex-wrap gap-2">
@@ -2325,7 +2325,7 @@ export function LicensesView({
         </div>
       )}
 
-      {/* TAB 6: Live V3 Rules Verification & Reference */}
+      {/* TAB 6: Live V3 Rules Verification & Complete A-to-Z Policy */}
       {tab === 'rules' && (
         <div className="space-y-4">
           <SectionCard
@@ -2356,16 +2356,126 @@ export function LicensesView({
             </div>
           </SectionCard>
 
-          <SectionCard title="Référentiel des règles AppForge V3 appliquées">
-            <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
-              <li><strong>1. Modes distincts des formules :</strong> <code className="font-mono text-xs">individual</code>, <code className="font-mono text-xs">collaborative</code> et <code className="font-mono text-xs">owner_master</code> sont gérés séparément du plan (<code className="font-mono text-xs">monthly</code>, <code className="font-mono text-xs">annual</code>, <code className="font-mono text-xs">lifetime</code>, <code className="font-mono text-xs">test_day</code>, <code className="font-mono text-xs">owner</code>). La formule <code className="font-mono text-xs">owner</code> impose <code className="font-mono text-xs">owner_master</code>.</li>
-              <li><strong>2. Collaboration optionnelle par produit :</strong> une licence <code className="font-mono text-xs">collaborative</code> est refusée tant que le produit n’a pas Cloud + Workspace + Collaboration activés et <code className="font-mono text-xs">maxUsers ≥ 2</code>.</li>
-              <li><strong>3. Essai automatique côté Worker :</strong> enregistrer une application dans Cloudflare D1 active l’éligibilité Trial ; le compteur ne démarre qu’à la première activation en ligne côté application cliente, et la durée affichée provient des horodatages serveur (<code className="font-mono text-xs">startedAt</code> / <code className="font-mono text-xs">expiresAt</code>). L’essai n’est pas une licence commerciale à créer manuellement.</li>
-              <li><strong>4. Quotas Cloud par licence :</strong> valeur par défaut 100 Mio et 10 000 req/jour (bornes serveur : 1 024 o à 1 Gio, 1 à 100 000 req/jour).</li>
-              <li><strong>5. Émission libre (owner, test interne &amp; direct) :</strong> le propriétaire (<code className="font-mono text-xs">owner</code> / <code className="font-mono text-xs">owner_master</code>), les tests internes (<code className="font-mono text-xs">test_day</code>) et les attributions directes/gratuites (famille, démonstration) ne requièrent ni devis ni preuve de paiement. Les licences commerciales standard peuvent référencer un paiement confirmé.</li>
-              <li><strong>6. Plafond d’appareils :</strong> 1 à 10 appareils maximum par licence (le mode <code className="font-mono text-xs">owner</code> reste libre entre 1 et 10 appareils).</li>
-              <li><strong>7. Visibilité &amp; sécurité des codes/jetons :</strong> les codes émis depuis cet appareil sont conservés localement pour copie rapide (et les licences anciennes affichent leur préfixe/ID D1). Le jeton <code className="font-mono text-xs">ADMIN_API_TOKEN</code> peut être chiffré en AES-GCM 256 (PBKDF2 210 000 itérations, PIN 4 chiffres + biométrie si disponible), et l’ouverture de l’application peut aussi être protégée par PIN 4 chiffres &amp; biométrie dans <strong>Admin → Sécurité &amp; PIN</strong>.</li>
-            </ul>
+          <SectionCard
+            title="Politique et Règles de licence AppForge V3 (de A à Z)"
+            subtitle="Référentiel complet : architecture Cloudflare D1, formules, modes V3, garde-fou paiement, sécurité des codes et contrat Worker"
+          >
+            <div className="space-y-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="mb-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    A — D : Architecture, RBAC, Catégories et Durées
+                  </div>
+                  <ul className="space-y-2">
+                    <li>
+                      <strong>A · Architecture Worker D1 :</strong> le Worker Cloudflare (<code className="font-mono">/v1/config</code>, signature ECDSA P-256) est l’unique autorité d’activation. Après activation en ligne, la grâce hors ligne locale est plafonnée à <strong>72 heures</strong> avant resynchronisation obligatoire.
+                    </li>
+                    <li>
+                      <strong>B · Bilan et Droits RBAC :</strong> seuls les rôles <strong>Administrateur</strong> et <strong>Direction</strong> peuvent émettre, suspendre, révoquer, supprimer une licence ou confirmer un paiement.
+                    </li>
+                    <li>
+                      <strong>C · Catégories (Dossier local contre Licence D1) :</strong> un <em>Dossier local</em> sert uniquement au suivi administratif interne (non activable sur poste client via <code className="font-mono">/v1/activate</code>) ; une <em>Licence Cloudflare D1</em> crée l’enregistrement cryptographique actif dans D1.
+                    </li>
+                    <li>
+                      <strong>D · Durées officielles :</strong> <code className="font-mono">essai 7 jours</code> (168 h auto), <code className="font-mono">test_day</code> (24 h), <code className="font-mono">monthly</code> (30 j), <code className="font-mono">annual</code> (365 j), <code className="font-mono">lifetime</code> (permanente) et <code className="font-mono">owner</code> (permanente maître).
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="mb-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    E — G : Essais 7j, Modes V3 et Garde-fou Paiement
+                  </div>
+                  <ul className="space-y-2">
+                    <li>
+                      <strong>E · Essai automatique 7 jours (168 h) :</strong> déclenché par l’application cliente via <code className="font-mono">POST /v1/trial</code> lorsque l’app est déclarée dans <code className="font-mono">/admin/apps</code>. Le décompte utilise <code className="font-mono">startedAt</code> et <code className="font-mono">expiresAt</code> serveur et ne doit pas être saisi comme licence commerciale manuelle.
+                    </li>
+                    <li>
+                      <strong>F · Formules contre Modes d’accès V3 :</strong> le plan (<code className="font-mono">monthly</code>, <code className="font-mono">annual</code>, <code className="font-mono">lifetime</code>, <code className="font-mono">test_day</code>, <code className="font-mono">owner</code>) est séparé du mode (<code className="font-mono">individual</code>, <code className="font-mono">collaborative</code>, <code className="font-mono">owner_master</code>). Règle stricte : <code className="font-mono">owner</code> impose toujours <code className="font-mono">owner_master</code> (et réciproquement), tandis que <code className="font-mono">collaborative</code> exige Cloud, Workspace, Collaboration et <code className="font-mono">maxUsers ≥ 2</code> sur l’app cible.
+                    </li>
+                    <li>
+                      <strong>G · Garde-fou Paiement confirmé (Règle D1 critique) :</strong> toute licence commerciale client (<code className="font-mono">monthly</code>, <code className="font-mono">annual</code>, <code className="font-mono">lifetime</code>) exige obligatoirement <strong>Application + Client / Titulaire + Référence valide + Paiement confirmé</strong> (<code className="font-mono">paymentConfirmed: true</code>). Un paiement <em>en attente</em> ou <em>rejeté</em> bloque l’émission.
+                    </li>
+                    <li>
+                      <strong>G bis · Exemptions autorisées :</strong> seuls <code className="font-mono">owner</code> (<code className="font-mono">OWNER-LIBRE</code>), <code className="font-mono">test_day</code> (<code className="font-mono">TEST-INTERNE</code>) ou la case explicite <em>Attribution directe / gratuite</em> (<code className="font-mono">GRATUIT-DIRECT</code>, famille ou démo) sont dispensés de paiement client.
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="mb-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    H — M : Hash SHA-256, Coffre des codes et Quotas
+                  </div>
+                  <ul className="space-y-2">
+                    <li>
+                      <strong>H · Hash SHA-256 dans D1 et conservation locale :</strong> le Worker D1 ne stocke jamais les anciennes clés en clair (uniquement le hash SHA-256 et <code className="font-mono">codePrefix</code>). Le code complet n’est retourné qu’une seule fois à la création puis sauvegardé dans le coffre local, synchronisé vers vos sauvegardes JSON et <code className="font-mono">Download/backup</code>. En cas de réinstallation sans sauvegarde, un code D1 déjà émis ne peut pas être recalculé depuis son hash : utilisez <em>Associer ce code</em> si vous possédez encore la clé remise au client.
+                    </li>
+                    <li>
+                      <strong>I — L · Limites Appareils et Utilisateurs :</strong> chaque licence autorise entre <strong>1 et 10 appareils</strong> maximum (les appareils ne sont jamais plafonnés au-delà de 10, y compris en <code className="font-mono">owner_master</code>). Les politiques applicatives acceptent entre <strong>1 et 100 utilisateurs</strong>.
+                    </li>
+                    <li>
+                      <strong>M · Mesure des Quotas Cloud :</strong> valeurs par défaut V3 : <strong>100 Mio</strong> de stockage et <strong>10 000 req/jour</strong> pour une licence standard (ou <strong>5 Mio</strong> / <strong>1 000 req/jour</strong> pour un essai). Bornes serveur autorisées : <strong>1 024 o à 1 Gio</strong> et <strong>1 à 100 000 req/jour</strong>.
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="mb-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                    N — Z : Cycle de vie, Sécurité PIN et Erreurs Worker
+                  </div>
+                  <ul className="space-y-2">
+                    <li>
+                      <strong>N — R · Notifications, Révocation et Audit :</strong> l’alerte de renouvellement s’affiche à moins de <strong>30 jours</strong> de l’échéance. La suspension ou la révocation (motif obligatoire) coupe immédiatement les activations et rafraîchissements <code className="font-mono">/v1/status</code>. Toute suppression de licence révoquée ou modification laisse une trace immuable dans le <strong>Journal d’audit</strong>.
+                    </li>
+                    <li>
+                      <strong>S — U · Sécurité coffre AES-GCM 256 et PIN :</strong> le jeton <code className="font-mono">ADMIN_API_TOKEN</code> est chiffré localement en AES-GCM 256 (PBKDF2 210 000 itérations, code PIN 4 chiffres et biométrie si disponible).
+                    </li>
+                    <li>
+                      <strong>V — Z · Diagnostic des codes HTTP Worker :</strong> <strong>400</strong> = champ manquant, mode collaboratif non autorisé par l’app ou <code className="font-mono">paymentConfirmed</code> absent ; <strong>401/403</strong> = jeton Admin invalide ou expiré ; <strong>409</strong> = clé ou référence déjà existante dans D1.
+                    </li>
+                  </ul>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3.5 dark:border-blue-900/60 dark:bg-blue-950/30">
+                <div className="mb-2 font-bold text-blue-950 dark:text-blue-200">
+                  Contrat JSON attendu par POST /admin/licenses (exemples réels)
+                </div>
+                <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold text-blue-900 dark:text-blue-300">
+                      1. Licence client commerciale confirmée (ex. CAPILLAIRE / Annuelle / MVola)
+                    </div>
+                    <pre className="overflow-x-auto rounded bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100">{`{
+  "productId": "CAPILLAIRE",
+  "customerName": "Test",
+  "plan": "annual",
+  "licenseMode": "individual",
+  "maxDevices": 3,
+  "paymentReference": "mvola-667",
+  "paymentConfirmed": true,
+  "paymentStatus": "confirmed"
+}`}</pre>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold text-blue-900 dark:text-blue-300">
+                      2. Licence Propriétaire Maître (OWNER MASTER exemptée de paiement client)
+                    </div>
+                    <pre className="overflow-x-auto rounded bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100">{`{
+  "productId": "CAPILLAIRE",
+  "customerName": "Propriétaire AppForge",
+  "plan": "owner",
+  "licenseMode": "owner_master",
+  "ownerMaster": true,
+  "maxDevices": 10,
+  "paymentReference": "OWNER-LIBRE",
+  "paymentConfirmed": true,
+  "freeDirect": true
+}`}</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
           </SectionCard>
         </div>
       )}
@@ -2405,8 +2515,8 @@ export function LicensesView({
               cloudEnabled: true,
               cloudQuotaBytes: String(d.plan === 'test_day' ? DEFAULT_TRIAL_CLOUD_BYTES : DEFAULT_LICENSE_CLOUD_BYTES),
               cloudRequestsDay: String(d.plan === 'test_day' ? DEFAULT_TRIAL_REQUESTS_DAY : DEFAULT_LICENSE_REQUESTS_DAY),
-              freeDirect: true,
-              notes: 'Créée en dossier local (sans champs obligatoires / fallback Worker D1)',
+              freeDirect: d.freeDirect,
+              notes: 'Dossier local (suivi administratif sans activation Cloudflare D1)',
             });
             if (ok) {
               setNewCfLicenseOpen(false);
@@ -2414,8 +2524,9 @@ export function LicensesView({
               setTab('dossiers');
             }
           }}
-          onSubmit={async (payload, localLink, freeDirect) => {
+          onSubmit={async (payload, localLink) => {
             const targetPid = payload.productId.trim().toUpperCase();
+            let appRegError = '';
             if (targetPid && !cfApps.some((a) => a.productId.toUpperCase() === targetPid)) {
               const localApp = state.products.find((p) => p.identifiant.toUpperCase() === targetPid);
               try {
@@ -2430,12 +2541,21 @@ export function LicensesView({
                   maxDevices: Math.max(1, localApp?.maxDevices ?? payload.maxDevices ?? 3),
                 });
                 await loadCfApps(cfSession, true);
-              } catch {
-                // Non-blocking: let createCfLicense proceed directly
+              } catch (regErr) {
+                appRegError = regErr instanceof Error ? regErr.message : '';
               }
             }
 
-            const created = await createCfLicense(cfSession, { ...payload, freeDirect });
+            let created;
+            try {
+              created = await createCfLicense(cfSession, payload);
+            } catch (err) {
+              if (appRegError && err instanceof Error) {
+                throw new Error(`${err.message} (Pré-enregistrement app ${targetPid} : ${appRegError})`);
+              }
+              throw err;
+            }
+
             if (created.code && !isMaskedLicenseCode(created.code)) {
               setIssuedCfCodes(saveIssuedCfCode(created.id, created.code));
             }
@@ -2472,7 +2592,7 @@ export function LicensesView({
                 cloudQuotaBytes: String(isTestDay ? DEFAULT_TRIAL_CLOUD_BYTES : DEFAULT_LICENSE_CLOUD_BYTES),
                 cloudRequestsDay: String(isTestDay ? DEFAULT_TRIAL_REQUESTS_DAY : DEFAULT_LICENSE_REQUESTS_DAY),
                 workerSynced: true,
-                freeDirect,
+                freeDirect: Boolean(payload.freeDirect),
                 maskedKey: created.code,
                 notes: `Émise via Cloudflare D1 (ID ${created.id})`,
               });
@@ -2839,6 +2959,7 @@ function NewLocalLicenseModal({
     productId?: string;
     productCodeOverride?: string;
     clientId?: string;
+    invoiceId?: string;
     paymentReference?: string;
     type: LicensePlan;
     licenseMode: LicenseMode;
@@ -2850,66 +2971,121 @@ function NewLocalLicenseModal({
     notes?: string;
   }) => Promise<void>;
 }) {
+  const confirmedPayments = state.payments.filter((p) => p.status === 'confirmé');
   const firstProd =
     (initialProductId ? state.products.find((p) => p.id === initialProductId) : undefined) ||
     state.products.find((p) => p.status === 'actif') ||
     state.products[0];
+  const initialClientObj = initialClientId ? state.clients.find((c) => c.id === initialClientId) : undefined;
   const [f, setF] = useState({
     productId: firstProd?.id || '',
     clientId: initialClientId || '',
+    invoiceId: '',
     type: 'annual' as LicensePlan,
     licenseMode: 'individual' as LicenseMode,
     maxDevices: String(Math.min(firstProd?.maxDevices || 10, 3)),
     paymentReference: '',
-    freeDirect: true,
+    freeDirect: false,
+    paymentConfirmedManually: false,
     cloudEnabled: firstProd ? Boolean(firstProd.cloudEnabled) : true,
     cloudQuotaMb: '100',
     cloudRequestsDay: '10000',
     notes: '',
   });
   const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const selectedProd = state.products.find((p) => p.id === f.productId);
+  const selectedClient = state.clients.find((c) => c.id === f.clientId);
   const manualPlans = LICENSE_PLANS.filter((p) => p.value !== 'essai 7 jours');
-  const isOwnerPlan = f.type === 'owner';
+  const isOwnerPlan = f.type === 'owner' || f.licenseMode === 'owner_master';
   const isInternalPlan = isOwnerPlan || f.type === 'test_day';
   const noPaymentRequired = isInternalPlan || f.freeDirect;
   const maxAllowedDevices = isOwnerPlan ? 10 : selectedProd?.maxDevices || 10;
 
+  const refClean = f.paymentReference.trim().toLowerCase();
+  const matchingPays = refClean
+    ? state.payments.filter((p) => p.reference.trim().toLowerCase() === refClean || p.number.trim().toLowerCase() === refClean)
+    : [];
+  const matchedLedgerConfirmed = matchingPays.some((p) => p.status === 'confirmé');
+  const matchedLedgerUnconfirmed = matchingPays.length > 0 && !matchedLedgerConfirmed;
+  const effectivePaymentConfirmed = noPaymentRequired || matchedLedgerConfirmed || f.paymentConfirmedManually;
+
   return (
-    <Modal open title="Nouveau dossier licence (tous champs optionnels)" subtitle="Créez librement une licence (owner, test, famille ou client) : application, client et référence de paiement sont optionnels." onClose={onClose} size="md">
+    <Modal
+      open
+      title="Nouveau dossier licence local"
+      subtitle="Enregistre un dossier administratif local (inclus dans vos sauvegardes JSON). Pour une clé activable en ligne par un client, utilisez « Émettre sur D1 »."
+      onClose={onClose}
+      size="md"
+    >
       <form
         className="space-y-3"
         onSubmit={async (e) => {
           e.preventDefault();
+          setFormError('');
+          const effectiveMode: LicenseMode = isOwnerPlan ? 'owner_master' : f.licenseMode;
+          const reqDevices = Math.round(Number(f.maxDevices) || (isOwnerPlan ? 10 : 1));
+          if (!noPaymentRequired && matchedLedgerUnconfirmed) {
+            setFormError('Règle V3 : cette référence correspond à un paiement encore en attente ou rejeté. Confirmez-le d’abord dans Paiements.');
+            return;
+          }
+          const validationErr = validateLicenseEmission({
+            product: selectedProd,
+            plan: isOwnerPlan ? 'owner' : f.type,
+            licenseMode: effectiveMode,
+            maxDevices: reqDevices,
+            paymentReference: f.paymentReference,
+            paymentConfirmed: effectivePaymentConfirmed,
+            clientName: selectedClient?.name || '',
+            requireClientForCommercial: true,
+            freeDirect: noPaymentRequired,
+          });
+          if (validationErr) {
+            setFormError(validationErr);
+            return;
+          }
+
           setBusy(true);
           try {
             await onSubmit({
               productId: f.productId || undefined,
               productCodeOverride: !f.productId ? (selectedProd?.identifiant || CANONICAL_PRODUCT_ID) : undefined,
               clientId: f.clientId || undefined,
-              type: f.type,
-              licenseMode: isOwnerPlan ? 'owner_master' : f.licenseMode,
-              maxDevices: f.maxDevices || (isOwnerPlan ? '10' : '1'),
-              paymentReference: f.paymentReference,
-              freeDirect: noPaymentRequired || !f.paymentReference.trim(),
+              invoiceId: f.invoiceId || undefined,
+              type: isOwnerPlan ? 'owner' : f.type,
+              licenseMode: effectiveMode,
+              maxDevices: String(reqDevices),
+              paymentReference:
+                f.paymentReference.trim() ||
+                (isOwnerPlan ? 'OWNER-LIBRE' : f.type === 'test_day' ? 'TEST-INTERNE' : 'GRATUIT-DIRECT'),
+              freeDirect: noPaymentRequired,
               cloudEnabled: f.cloudEnabled,
               cloudQuotaBytes: String(Math.round((Number(f.cloudQuotaMb) || 100) * 1024 * 1024)),
               cloudRequestsDay: f.cloudRequestsDay,
               notes: f.notes,
             });
-          } finally { setBusy(false); }
+          } catch (err) {
+            setFormError(err instanceof Error ? err.message : 'Création impossible selon les règles V3.');
+          } finally {
+            setBusy(false);
+          }
         }}
       >
         <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
           {isOwnerPlan ? (
-            <><strong>Mode OWNER MASTER :</strong> tous champs optionnels (sans client, sans produit, sans paiement). Défaut : <span className="font-mono">{CANONICAL_PRODUCT_ID}</span>.</>
+            <><strong>Règle V3 · OWNER MASTER :</strong> licence interne éditeur (1–10 appareils), sans devis ni paiement commercial requis. Défaut : <span className="font-mono">{CANONICAL_PRODUCT_ID}</span>.</>
+          ) : f.type === 'test_day' ? (
+            <><strong>Règle V3 · Test interne (24 h) :</strong> réservé aux essais éditeur sans paiement client.</>
+          ) : f.freeDirect ? (
+            <><strong>Règle V3 · Attribution directe / gratuite :</strong> réservée aux licences famille, partenaire ou démo sans paiement client.</>
           ) : (
-            <><strong>Attribution libre :</strong> application, client et référence de paiement sont optionnels (par défaut <span className="font-mono">{firstProd?.identifiant || CANONICAL_PRODUCT_ID}</span>).</>
+            <><strong>Règle V3 · Licence commerciale client :</strong> application active, client ({initialClientObj?.name || 'requis'}), mode compatible et paiement confirmé obligatoires.</>
           )}
         </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={`Application (optionnelle — défaut ${firstProd?.identifiant || CANONICAL_PRODUCT_ID})`}>
+          <Field label={isOwnerPlan ? `Application (optionnelle — défaut ${CANONICAL_PRODUCT_ID})` : 'Application active *'}>
             <Select
               value={f.productId}
               onChange={(e) => {
@@ -2922,15 +3098,16 @@ function NewLocalLicenseModal({
                 });
               }}
             >
-              <option value="">{`— Optionnelle (${CANONICAL_PRODUCT_ID} par défaut) —`}</option>
+              {isOwnerPlan && <option value="">{`— Optionnelle (${CANONICAL_PRODUCT_ID} par défaut) —`}</option>}
+              {!isOwnerPlan && state.products.length === 0 && <option value="">— Aucun produit actif au catalogue —</option>}
               {state.products.map((p) => (
                 <option key={p.id} value={p.id}>{p.identifiant} — {p.name}{p.status !== 'actif' ? ' (inactif)' : ''}</option>
               ))}
             </Select>
           </Field>
-          <Field label="Client (optionnel — libre / famille)">
+          <Field label={noPaymentRequired ? 'Client (optionnel — interne / famille)' : 'Client titulaire *'}>
             <Select value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })}>
-              <option value="">— Interne / Direct / Famille —</option>
+              <option value="">{noPaymentRequired ? '— Interne / Direct / Famille —' : '— Sélectionner un client —'}</option>
               {state.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
@@ -2938,7 +3115,7 @@ function NewLocalLicenseModal({
             <div className="mb-1 flex items-center justify-between gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
               <span>Formule</span>
               <FormulaTooltip
-                title="Règles des formules"
+                title="Règles des formules V3"
                 formula="Test interne = 24 h · Mensuelle = 30 j · Annuelle = 365 j · À vie = permanent · OWNER MASTER = admin libre sans paiement"
               />
             </div>
@@ -2951,8 +3128,8 @@ function NewLocalLicenseModal({
                   ...f,
                   type: nextType,
                   licenseMode: nextType === 'owner' ? 'owner_master' : f.licenseMode === 'owner_master' ? 'individual' : f.licenseMode,
-                  freeDirect: nextType === 'owner' || nextType === 'test_day' ? true : f.freeDirect,
-                  maxDevices: nextType === 'owner' ? '10' : f.maxDevices,
+                  freeDirect: nextType === 'owner' || nextType === 'test_day' ? true : false,
+                  maxDevices: nextType === 'owner' ? '10' : String(Math.min(Number(f.maxDevices) || 1, selectedProd?.maxDevices || 10)),
                 });
               }}
             >
@@ -2978,31 +3155,97 @@ function NewLocalLicenseModal({
           <Field label={`Appareils max (1–${maxAllowedDevices})`}>
             <Input type="number" min={1} max={maxAllowedDevices} value={f.maxDevices} onChange={(e) => setF({ ...f, maxDevices: e.target.value })} />
           </Field>
-          <Field label="Réf. paiement / motif (optionnelle)">
-            <Input placeholder={isOwnerPlan ? 'OWNER-LIBRE (optionnel)' : f.type === 'test_day' ? 'TEST-INTERNE (optionnel)' : 'GRATUIT-DIRECT ou MVOLA-... (optionnel)'} value={f.paymentReference} onChange={(e) => setF({ ...f, paymentReference: e.target.value })} />
+          <Field label="Pré-remplir depuis paiement confirmé">
+            <Select
+              value=""
+              onChange={(e) => {
+                const p = confirmedPayments.find((x) => x.id === e.target.value);
+                if (p) {
+                  setF({
+                    ...f,
+                    paymentReference: p.reference || p.number,
+                    clientId: p.clientId || f.clientId,
+                    invoiceId: p.invoiceId,
+                    freeDirect: false,
+                    paymentConfirmedManually: true,
+                  });
+                }
+              }}
+            >
+              <option value="">— Choisir un paiement confirmé —</option>
+              {confirmedPayments.map((p) => (
+                <option key={p.id} value={p.id}>{p.number} · {p.reference || p.method}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label={noPaymentRequired ? 'Réf. / motif (optionnelle)' : 'Référence paiement confirmé *'}>
+            <Input
+              placeholder={isOwnerPlan ? 'OWNER-LIBRE' : f.type === 'test_day' ? 'TEST-INTERNE' : f.freeDirect ? 'GRATUIT-DIRECT' : 'Ex : MVOLA-2026-001'}
+              value={f.paymentReference}
+              onChange={(e) => setF({ ...f, paymentReference: e.target.value })}
+            />
           </Field>
           <Field label="Quota Cloud (Mio)"><Input type="number" min={1} max={1024} value={f.cloudQuotaMb} onChange={(e) => setF({ ...f, cloudQuotaMb: e.target.value })} /></Field>
           <Field label="Requêtes Cloud / jour"><Input type="number" min={1} max={100000} value={f.cloudRequestsDay} onChange={(e) => setF({ ...f, cloudRequestsDay: e.target.value })} /></Field>
         </div>
-        <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
-          <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
+
+        {selectedProd && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+            Politique <strong>{selectedProd.identifiant}</strong> : {selectedProd.cloudEnabled ? 'Cloud activé' : 'Cloud désactivé'} · {selectedProd.workspaceEnabled ? 'Workspace activé' : 'Sans Workspace'} · {selectedProd.collaborationEnabled ? `Collaboration (${selectedProd.maxUsers} util.)` : 'Mono-utilisateur'} · max {selectedProd.maxDevices} app.
+          </div>
+        )}
+
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+          {!noPaymentRequired && (
+            <label className="flex items-start gap-2 text-slate-800 dark:text-slate-200">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={matchedLedgerConfirmed || f.paymentConfirmedManually}
+                disabled={matchedLedgerConfirmed || matchedLedgerUnconfirmed}
+                onChange={(e) => setF({ ...f, paymentConfirmedManually: e.target.checked })}
+              />
+              <span>
+                {matchedLedgerConfirmed ? (
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">Paiement confirmé vérifié dans le grand livre.</span>
+                ) : matchedLedgerUnconfirmed ? (
+                  <span className="font-medium text-rose-700 dark:text-rose-400">Paiement trouvé en attente ou rejeté (validation impossible).</span>
+                ) : (
+                  <><strong>Paiement confirmé et encaissé</strong> (référence externe vérifiée — requis V3)</>
+                )}
+              </span>
+            </label>
+          )}
+          <label className="flex items-start gap-2 text-slate-700 dark:text-slate-300">
             <input
               type="checkbox"
+              className="mt-0.5"
               checked={noPaymentRequired}
               disabled={isInternalPlan}
               onChange={(e) => setF({ ...f, freeDirect: e.target.checked })}
             />
-            Attribution directe / gratuite (owner, test interne, famille — sans devis ni paiement)
+            <span>
+              <strong>Attribution directe / gratuite</strong> (owner, test interne, famille, démo — sans devis ni paiement requis)
+            </span>
           </label>
           <label className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
             <input type="checkbox" checked={f.cloudEnabled} onChange={(e) => setF({ ...f, cloudEnabled: e.target.checked })} />
             Droit Cloud autorisé
           </label>
         </div>
+
         <Field label="Notes"><Textarea rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+
+        {formError && (
+          <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>{formError}</span>
+          </div>
+        )}
+
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="secondary" onClick={onClose}>Annuler</Button>
-          <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Création…' : 'Créer la licence'}</Button>
+          <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Création…' : 'Créer le dossier'}</Button>
         </div>
       </form>
     </Modal>
@@ -3032,12 +3275,22 @@ function NewCfLicenseModal({
     productCodeOverride?: string;
     clientId?: string;
     paymentReference?: string;
+    freeDirect: boolean;
     maxDevices: number;
   }) => Promise<void>;
   onSubmit: (
-    payload: { productId: string; customerName: string; customerEmail?: string; plan: 'test_day' | 'monthly' | 'annual' | 'lifetime' | 'owner'; licenseMode: LicenseMode; maxDevices: number; paymentReference: string },
-    localLink: { productId: string; clientId: string; invoiceId?: string },
-    freeDirect: boolean
+    payload: {
+      productId: string;
+      customerName: string;
+      customerEmail?: string;
+      plan: 'test_day' | 'monthly' | 'annual' | 'lifetime' | 'owner';
+      licenseMode: LicenseMode;
+      maxDevices: number;
+      paymentReference: string;
+      paymentConfirmed: boolean;
+      freeDirect: boolean;
+    },
+    localLink: { productId: string; clientId: string; invoiceId?: string }
   ) => Promise<void>;
 }) {
   const confirmedPayments = state.payments.filter((p) => p.status === 'confirmé');
@@ -3046,27 +3299,37 @@ function NewCfLicenseModal({
   const defaultProductCode = initialProdObj?.identifiant || cfApps[0]?.productId || state.products[0]?.identifiant || CANONICAL_PRODUCT_ID;
 
   const [selectedClientId, setSelectedClientId] = useState(initialClientObj?.id || '');
-  const [productId, setProductId] = useState(initialProdObj?.identifiant || cfApps[0]?.productId || state.products[0]?.identifiant || '');
+  const [productId, setProductId] = useState(initialProdObj?.identifiant || cfApps[0]?.productId || state.products[0]?.identifiant || CANONICAL_PRODUCT_ID);
   const [customerName, setCustomerName] = useState(initialClientObj?.name || '');
   const [customerEmail, setCustomerEmail] = useState(initialClientObj?.email || '');
   const [plan, setPlan] = useState<'test_day' | 'monthly' | 'annual' | 'lifetime' | 'owner'>('annual');
   const [licenseMode, setLicenseMode] = useState<LicenseMode>('individual');
-  const [maxDevices, setMaxDevices] = useState('3');
+  const [maxDevices, setMaxDevices] = useState(String(Math.min(initialProdObj?.maxDevices ?? cfApps[0]?.maxDevices ?? 3, 3)));
   const [paymentReference, setPaymentReference] = useState('');
-  const [freeDirect, setFreeDirect] = useState(true);
+  const [freeDirect, setFreeDirect] = useState(false);
+  const [paymentConfirmedManually, setPaymentConfirmedManually] = useState(false);
   const [invoiceId, setInvoiceId] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
 
   const isOwnerPlan = plan === 'owner' || licenseMode === 'owner_master';
   const isInternalPlan = isOwnerPlan || plan === 'test_day';
-  const noPaymentRequired = isInternalPlan || freeDirect || !paymentReference.trim();
+  const noPaymentRequired = isInternalPlan || freeDirect;
   const effectiveMode: LicenseMode = isOwnerPlan ? 'owner_master' : licenseMode;
   const effectivePlan = isOwnerPlan ? 'owner' : plan;
-  const resolvedProductId = productId.trim().toUpperCase() || defaultProductCode;
+  const resolvedProductId = productId.trim().toUpperCase() || (isOwnerPlan ? CANONICAL_PRODUCT_ID : defaultProductCode);
   const matchedProd = state.products.find((p) => p.identifiant.toUpperCase() === resolvedProductId);
   const matchedCfApp = cfApps.find((a) => a.productId.toUpperCase() === resolvedProductId);
   const productCap = isOwnerPlan ? 10 : Math.min(10, Math.max(1, matchedProd?.maxDevices ?? matchedCfApp?.maxDevices ?? 10));
+
+  const refClean = paymentReference.trim().toLowerCase();
+  const matchingPays = refClean
+    ? state.payments.filter((p) => p.reference.trim().toLowerCase() === refClean || p.number.trim().toLowerCase() === refClean)
+    : [];
+  const matchedLedgerConfirmed = matchingPays.some((p) => p.status === 'confirmé');
+  const matchedLedgerUnconfirmed = matchingPays.length > 0 && !matchedLedgerConfirmed;
+  const isPaymentConfirmed = noPaymentRequired || matchedLedgerConfirmed || paymentConfirmedManually;
+
   const fallbackRef =
     isOwnerPlan
       ? 'OWNER-LIBRE'
@@ -3074,27 +3337,73 @@ function NewCfLicenseModal({
         ? 'TEST-INTERNE'
         : 'GRATUIT-DIRECT';
 
+  const policyTarget = matchedProd
+    ? matchedProd
+    : matchedCfApp
+      ? {
+          identifiant: matchedCfApp.productId,
+          cloudEnabled: Boolean(matchedCfApp.cloudEnabled ?? matchedCfApp.policy?.cloudEnabled),
+          workspaceEnabled: Boolean(matchedCfApp.workspaceEnabled ?? matchedCfApp.policy?.workspaceEnabled),
+          collaborationEnabled: Boolean(matchedCfApp.collaborationEnabled ?? matchedCfApp.policy?.collaborationEnabled),
+          maxUsers: matchedCfApp.maxUsers ?? matchedCfApp.policy?.maxUsers ?? 1,
+          maxDevices: matchedCfApp.maxDevices ?? matchedCfApp.policy?.maxDevices ?? 10,
+          status: (matchedCfApp.status === 'inactive' ? 'inactif' : 'actif') as 'actif' | 'inactif',
+        }
+      : undefined;
+
   return (
-    <Modal open title="Émettre une vraie licence sur Cloudflare D1" subtitle="Tous les champs sont optionnels : émettez librement (owner, test, famille ou client) sans devis ni information obligatoire." onClose={onClose} size="md">
+    <Modal
+      open
+      title="Émettre une licence sur Cloudflare D1"
+      subtitle="Règles V3 appliquées : application active, client, formule et paiement confirmé obligatoires pour les clients (exemptés pour OWNER MASTER, Test 24 h ou attribution directe)."
+      onClose={onClose}
+      size="md"
+    >
       <form
         className="space-y-3"
         onSubmit={async (e) => {
           e.preventDefault();
           setFormError('');
-          const reqDevices = Math.min(10, Math.max(1, Math.round(Number(maxDevices) || (isOwnerPlan ? 10 : 1))));
+
+          if (!resolvedProductId) {
+            const msg = 'Règle V3 : indiquez le Product ID de l’application.';
+            setFormError(msg);
+            onNotify(msg, 'err');
+            return;
+          }
+
+          if (!noPaymentRequired && !customerName.trim()) {
+            const msg = 'Règle V3 : le client ou nom du titulaire est obligatoire pour une licence commerciale.';
+            setFormError(msg);
+            onNotify(msg, 'err');
+            return;
+          }
+
+          const reqDevices = Math.round(Number(maxDevices) || (isOwnerPlan ? 10 : 1));
           if (reqDevices < 1 || reqDevices > productCap) {
             const msg = `Plafond V3 dépassé : appareils autorisés entre 1 et ${productCap}.`;
             setFormError(msg);
             onNotify(msg, 'err');
             return;
           }
-          if (!isOwnerPlan && matchedProd) {
+
+          if (!noPaymentRequired && matchedLedgerUnconfirmed) {
+            const msg = 'Règle V3 : cette référence correspond à un paiement en attente ou rejeté. Confirmez-le d’abord dans Paiements.';
+            setFormError(msg);
+            onNotify(msg, 'err');
+            return;
+          }
+
+          if (policyTarget || !noPaymentRequired) {
             const err = validateLicenseEmission({
-              product: matchedProd,
+              product: policyTarget,
               plan: effectivePlan,
               licenseMode: effectiveMode,
               maxDevices: reqDevices,
               paymentReference,
+              paymentConfirmed: isPaymentConfirmed,
+              clientName: customerName,
+              requireClientForCommercial: true,
               freeDirect: noPaymentRequired,
             });
             if (err) {
@@ -3104,33 +3413,23 @@ function NewCfLicenseModal({
             }
           }
 
-          if (paymentReference.trim()) {
-            const refClean = paymentReference.trim().toLowerCase();
-            const matchingPays = state.payments.filter(
-              (p) => p.reference.trim().toLowerCase() === refClean || p.number.trim().toLowerCase() === refClean
-            );
-            if (matchingPays.length > 0 && !matchingPays.some((p) => p.status === 'confirmé')) {
-              const msg = 'Règle V3 : cette référence correspond à un paiement non confirmé (en attente ou rejeté).';
-              setFormError(msg);
-              onNotify(msg, 'err');
-              return;
-            }
-          }
-
           setBusy(true);
           try {
             await onSubmit(
               {
                 productId: resolvedProductId,
-                customerName: customerName.trim() || (isOwnerPlan ? 'Propriétaire OWNER MASTER' : 'Titulaire libre'),
+                customerName:
+                  customerName.trim() ||
+                  (isOwnerPlan ? 'Propriétaire OWNER MASTER' : effectivePlan === 'test_day' ? 'Test interne éditeur' : 'Attribution directe'),
                 customerEmail: customerEmail.trim() || undefined,
                 plan: effectivePlan,
                 licenseMode: effectiveMode,
                 maxDevices: reqDevices,
-                paymentReference: paymentReference.trim() || fallbackRef,
+                paymentReference: paymentReference.trim() || (noPaymentRequired ? fallbackRef : ''),
+                paymentConfirmed: isPaymentConfirmed,
+                freeDirect: noPaymentRequired,
               },
-              { productId: matchedProd?.id || '', clientId: selectedClientId, invoiceId },
-              noPaymentRequired
+              { productId: matchedProd?.id || '', clientId: selectedClientId, invoiceId }
             );
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Erreur lors de l’émission Cloudflare.';
@@ -3140,21 +3439,33 @@ function NewCfLicenseModal({
         }}
       >
         <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-200">
-          <strong>Champs optionnels activés :</strong> laissez vide Application, Titulaire ou Référence pour utiliser automatiquement <span className="font-mono">{resolvedProductId}</span> et une attribution libre.
+          {isOwnerPlan ? (
+            <><strong>OWNER MASTER (interne éditeur) :</strong> rattaché à <span className="font-mono">{resolvedProductId}</span>, 1–10 appareils, sans paiement client requis.</>
+          ) : effectivePlan === 'test_day' ? (
+            <><strong>Test interne (24 h) :</strong> clé temporaire éditeur sur <span className="font-mono">{resolvedProductId}</span> sans paiement commercial.</>
+          ) : freeDirect ? (
+            <><strong>Attribution directe / gratuite :</strong> licence exceptionnelle (famille, démo) sur <span className="font-mono">{resolvedProductId}</span> sans paiement commercial.</>
+          ) : (
+            <><strong>Licence commerciale client (V3) :</strong> l’application <span className="font-mono">{resolvedProductId}</span>, le client, le mode V3 compatible et un <strong>paiement confirmé</strong> sont obligatoires.</>
+          )}
         </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Product ID Cloudflare (optionnel)">
+          <Field label={isOwnerPlan ? `Product ID Cloudflare (défaut ${CANONICAL_PRODUCT_ID})` : 'Product ID Cloudflare *'}>
             <Input
               value={productId}
               onChange={(e) => setProductId(e.target.value.toUpperCase())}
-              placeholder={`${defaultProductCode} (défaut)`}
+              placeholder={defaultProductCode}
               list="cf-apps-list"
             />
             <datalist id="cf-apps-list">
-              {cfApps.map((a) => <option key={a.productId} value={a.productId}>{a.name}</option>)}
+              {Array.from(new Set([...cfApps.map((a) => a.productId), ...state.products.map((p) => p.identifiant)])).map((pid) => {
+                const label = cfApps.find((a) => a.productId === pid)?.name || state.products.find((p) => p.identifiant === pid)?.name || pid;
+                return <option key={pid} value={pid}>{label}</option>;
+              })}
             </datalist>
           </Field>
-          <Field label="Client (suivi local — optionnel)">
+          <Field label={noPaymentRequired ? 'Client (suivi local — optionnel)' : 'Client enregistré (ou saisir titulaire)'}>
             <Select
               value={selectedClientId}
               onChange={(e) => {
@@ -3163,15 +3474,15 @@ function NewCfLicenseModal({
                 if (c) { setCustomerName(c.name); setCustomerEmail(c.email); }
               }}
             >
-              <option value="">— Libre / Famille / Interne —</option>
+              <option value="">{noPaymentRequired ? '— Libre / Famille / Interne —' : '— Choisir un client ou saisir —'}</option>
               {state.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </Select>
           </Field>
-          <Field label="Nom du titulaire (optionnel)">
+          <Field label={noPaymentRequired ? 'Nom du titulaire (optionnel)' : 'Nom du titulaire *'}>
             <Input
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder={isOwnerPlan ? 'Propriétaire OWNER MASTER (défaut)' : 'Titulaire libre (défaut)'}
+              placeholder={isOwnerPlan ? 'Propriétaire OWNER MASTER' : noPaymentRequired ? 'Titulaire interne / famille' : 'Nom complet ou société'}
             />
           </Field>
           <Field label="E-mail (optionnel)"><Input type="email" value={customerEmail} onChange={(e) => setCustomerEmail(e.target.value)} /></Field>
@@ -3187,15 +3498,19 @@ function NewCfLicenseModal({
                   setMaxDevices('10');
                 } else {
                   if (licenseMode === 'owner_master') setLicenseMode('individual');
-                  if (next === 'test_day') setFreeDirect(true);
+                  if (next === 'test_day') {
+                    setFreeDirect(true);
+                  } else {
+                    setFreeDirect(false);
+                  }
                 }
               }}
             >
               <option value="monthly">Mensuelle (30 j)</option>
               <option value="annual">Annuelle (365 j)</option>
               <option value="lifetime">À vie</option>
-              <option value="test_day">Test interne (1 j — gratuit)</option>
-              <option value="owner">OWNER MASTER (libre, aucune exigence)</option>
+              <option value="test_day">Test interne (24 h — gratuit)</option>
+              <option value="owner">OWNER MASTER (interne éditeur)</option>
             </Select>
           </Field>
           <Field label="Mode d’accès V3">
@@ -3210,6 +3525,7 @@ function NewCfLicenseModal({
                   setMaxDevices('10');
                 } else if (plan === 'owner') {
                   setPlan('annual');
+                  setFreeDirect(false);
                 }
               }}
             >
@@ -3229,6 +3545,7 @@ function NewCfLicenseModal({
                 if (p) {
                   setPaymentReference(p.reference || p.number);
                   setFreeDirect(false);
+                  setPaymentConfirmedManually(true);
                   setInvoiceId(p.invoiceId);
                   if (p.clientId) {
                     setSelectedClientId(p.clientId);
@@ -3238,7 +3555,7 @@ function NewCfLicenseModal({
                 }
               }}
             >
-              <option value="">— Optionnel —</option>
+              <option value="">— Choisir un paiement confirmé —</option>
               {confirmedPayments.map((p) => (
                 <option key={p.id} value={p.id}>{p.number} · {p.reference || p.method}</option>
               ))}
@@ -3246,43 +3563,82 @@ function NewCfLicenseModal({
           </Field>
         </div>
 
-        <label className="flex items-start gap-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={noPaymentRequired}
-            disabled={isInternalPlan}
-            onChange={(e) => setFreeDirect(e.target.checked)}
-          />
-          <span>
-            <strong>Attribution directe / gratuite</strong> (famille, test interne, owner — sans devis ni paiement requis)
-          </span>
-        </label>
-
-        {matchedProd && (
+        {policyTarget && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
-            Politique catalogue <strong>{matchedProd.identifiant}</strong> : {matchedProd.cloudEnabled ? 'Cloud oui' : 'Cloud non'} · {matchedProd.collaborationEnabled ? `Collaboration (${matchedProd.maxUsers} util.)` : 'Mono-utilisateur'} · max {matchedProd.maxDevices} app.
+            Politique <strong>{policyTarget.identifiant}</strong> : {policyTarget.cloudEnabled ? 'Cloud oui' : 'Cloud non'} · {policyTarget.workspaceEnabled ? 'Workspace oui' : 'Workspace non'} · {policyTarget.collaborationEnabled ? `Collaboration (${policyTarget.maxUsers} util.)` : 'Mono-utilisateur'} · max {policyTarget.maxDevices} app.
           </div>
         )}
 
         <Field
-          label="Référence interne / paiement (optionnelle)"
-          hint="Si vide, une référence automatique (OWNER-LIBRE, TEST-INTERNE ou GRATUIT-DIRECT) est transmise."
+          label={noPaymentRequired ? 'Référence interne / motif (optionnelle)' : 'Référence de paiement *'}
+          hint={
+            noPaymentRequired
+              ? `Si vide, une référence automatique (${fallbackRef}) est transmise.`
+              : 'Ex : référence MVola, virement ou reçu (obligatoire pour une licence client).'
+          }
         >
-          <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder={isOwnerPlan ? 'OWNER-LIBRE (optionnel)' : effectivePlan === 'test_day' ? 'TEST-INTERNE (optionnel)' : 'GRATUIT-DIRECT ou MVOLA-... (optionnel)'} />
+          <Input
+            value={paymentReference}
+            onChange={(e) => setPaymentReference(e.target.value)}
+            placeholder={noPaymentRequired ? `${fallbackRef} (optionnel)` : 'Ex : MVOLA-667 ou VIR-2026-01'}
+          />
         </Field>
+
+        <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-300">
+          {!noPaymentRequired && (
+            <label className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={matchedLedgerConfirmed || paymentConfirmedManually}
+                disabled={matchedLedgerConfirmed || matchedLedgerUnconfirmed}
+                onChange={(e) => setPaymentConfirmedManually(e.target.checked)}
+              />
+              <span>
+                {matchedLedgerConfirmed ? (
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">
+                    Paiement confirmé détecté dans votre grand livre (validé pour D1).
+                  </span>
+                ) : matchedLedgerUnconfirmed ? (
+                  <span className="font-medium text-rose-700 dark:text-rose-400">
+                    Attention : cette référence correspond à un paiement en attente ou rejeté.
+                  </span>
+                ) : (
+                  <>
+                    <strong>Paiement confirmé et encaissé</strong> (exigé par le Worker D1 et la règle V3 pour toute licence client)
+                  </>
+                )}
+              </span>
+            </label>
+          )}
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={noPaymentRequired}
+              disabled={isInternalPlan}
+              onChange={(e) => setFreeDirect(e.target.checked)}
+            />
+            <span>
+              <strong>Attribution directe / gratuite</strong> (famille, démonstration, test interne, owner — exemptée de paiement commercial)
+            </span>
+          </label>
+        </div>
+
         {formError && (
-          <div className="space-y-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+          <div className="space-y-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-xs text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
             <div className="flex items-start gap-2">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-              <span>{formError}</span>
+              <span className="min-w-0 break-words">{formError}</span>
             </div>
             {onFallbackLocalLicense && (
-              <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
                   size="sm"
                   variant="secondary"
+                  wrap
+                  className="w-full sm:w-auto"
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);
@@ -3293,7 +3649,8 @@ function NewCfLicenseModal({
                         productId: matchedProd?.id,
                         productCodeOverride: resolvedProductId || CANONICAL_PRODUCT_ID,
                         clientId: selectedClientId || undefined,
-                        paymentReference: paymentReference.trim() || fallbackRef,
+                        paymentReference: paymentReference.trim() || (noPaymentRequired ? fallbackRef : 'SUIVI-LOCAL'),
+                        freeDirect: noPaymentRequired || !paymentReference.trim(),
                         maxDevices: Math.min(10, Math.max(1, Math.round(Number(maxDevices) || (isOwnerPlan ? 10 : 3)))),
                       });
                     } finally {
@@ -3301,7 +3658,7 @@ function NewCfLicenseModal({
                     }
                   }}
                 >
-                  Créer plutôt en dossier local (sans restriction Worker)
+                  Enregistrer en dossier local (suivi sans activation D1)
                 </Button>
               </div>
             )}

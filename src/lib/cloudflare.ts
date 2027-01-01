@@ -800,6 +800,7 @@ export interface CreateCfLicenseInput {
   licenseMode: LicenseMode;
   maxDevices: number;
   paymentReference: string;
+  paymentConfirmed?: boolean;
   freeDirect?: boolean;
 }
 
@@ -808,14 +809,35 @@ export function buildCreateCfLicensePayloads(input: CreateCfLicenseInput): {
   fallback?: Record<string, unknown>;
 } {
   const isOwner = input.plan === 'owner' || input.licenseMode === 'owner_master';
-  const isFreeOrTrial = Boolean(input.freeDirect) || input.plan === 'test_day' || !input.paymentReference.trim();
+  const isTestDay = input.plan === 'test_day';
+  const isFreeDirect = Boolean(input.freeDirect);
+  const isExempt = isOwner || isTestDay || isFreeDirect;
+
   const cleanProductId = input.productId.trim().toUpperCase() || CANONICAL_PRODUCT_ID;
+  const rawCustomer = input.customerName.trim();
+  const rawRef = input.paymentReference.trim();
+
+  if (!isExempt) {
+    if (!rawCustomer) {
+      throw new CloudflareError('Règle V3 : le client ou nom du titulaire est obligatoire pour une licence commerciale.', 400);
+    }
+    if (!rawRef) {
+      throw new CloudflareError('Règle V3 : une référence de paiement valide est obligatoire pour une licence commerciale.', 400);
+    }
+    if (input.paymentConfirmed === false) {
+      throw new CloudflareError('Règle V3 : le paiement doit être confirmé avant d’émettre une licence client.', 400);
+    }
+  }
+
   const cleanCustomerName =
-    input.customerName.trim() || (isOwner ? 'Propriétaire OWNER MASTER' : 'Titulaire libre');
+    rawCustomer || (isOwner ? 'Propriétaire OWNER MASTER' : isTestDay ? 'Test interne éditeur' : 'Attribution directe');
   const cleanEmail = input.customerEmail?.trim() || undefined;
   const cleanMaxDevices = Math.min(10, Math.max(1, Math.round(Number(input.maxDevices) || (isOwner ? 10 : 1))));
   const cleanRef =
-    input.paymentReference.trim() || (isOwner ? 'OWNER-LIBRE' : input.plan === 'test_day' ? 'TEST-INTERNE' : 'GRATUIT-DIRECT');
+    rawRef || (isOwner ? 'OWNER-LIBRE' : isTestDay ? 'TEST-INTERNE' : 'GRATUIT-DIRECT');
+
+  const effectiveMode: LicenseMode = isOwner ? 'owner_master' : input.licenseMode;
+  const effectiveConfirmed = isExempt ? true : Boolean(input.paymentConfirmed ?? true);
 
   const primary: Record<string, unknown> = {
     productId: cleanProductId,
@@ -823,20 +845,20 @@ export function buildCreateCfLicensePayloads(input: CreateCfLicenseInput): {
     ...(cleanEmail ? { customerEmail: cleanEmail } : {}),
     plan: input.plan,
     licenseType: input.plan,
-    licenseMode: isOwner ? 'owner_master' : input.licenseMode,
+    licenseMode: effectiveMode,
     maxDevices: cleanMaxDevices,
     paymentReference: cleanRef,
+    paymentConfirmed: effectiveConfirmed,
+    ...(effectiveConfirmed ? { paymentStatus: 'confirmed' } : {}),
     ...(isOwner
       ? {
           ownerMaster: true,
           isOwner: true,
           freeDirect: true,
-          paymentConfirmed: true,
         }
-      : isFreeOrTrial
+      : isExempt
         ? {
             freeDirect: true,
-            paymentConfirmed: true,
           }
         : {}),
   };
@@ -858,6 +880,7 @@ export function buildCreateCfLicensePayloads(input: CreateCfLicenseInput): {
     isOwner: true,
     freeDirect: true,
     paymentConfirmed: true,
+    paymentStatus: 'confirmed',
   };
 
   return { primary, fallback };
@@ -890,7 +913,7 @@ function normalizeCreateCfResult(
     ok: optBoolVal(wrapper, 'ok') ?? true,
     id,
     productId: (strVal(core, 'productId', 'product_id', 'appId', 'app_id') || fallbackMeta.productId || CANONICAL_PRODUCT_ID).toUpperCase(),
-    customerName: strVal(core, 'customerName', 'customer_name', 'clientName') || fallbackMeta.customerName || 'Titulaire libre',
+    customerName: strVal(core, 'customerName', 'customer_name', 'clientName') || fallbackMeta.customerName || 'Titulaire',
     code,
     plan,
     licenseMode: mode,
@@ -937,14 +960,14 @@ export async function createCfLicense(
     }
     const retryErrMsg = extractError(retryRes.data, retryRes.rawText, retryRes.status);
     throw new CloudflareError(
-      `${retryErrMsg} — Le Worker Cloudflare distant exige encore des champs obligatoires / paiement confirmé. Vous pouvez créer cette licence librement en dossier local ci-dessous.`,
+      `${retryErrMsg} — Vérifiez que l’application (${payload.productId || CANONICAL_PRODUCT_ID}) est bien déclarée dans Politiques Apps D1.`,
       retryRes.status
     );
   }
 
   if (res.status === 400 && /obligatoire|paiement/i.test(firstErrMsg)) {
     throw new CloudflareError(
-      `${firstErrMsg} — Le Worker Cloudflare distant refuse les champs optionnels ou sans paiement confirmé. Utilisez le bouton ci-dessous pour créer la licence en dossier local sans aucune exigence.`,
+      `${firstErrMsg} — Vérifiez que l’application (${payload.productId}) est déclarée dans Politiques Apps D1, que le client et la référence sont valides, et que le paiement est confirmé.`,
       res.status
     );
   }
