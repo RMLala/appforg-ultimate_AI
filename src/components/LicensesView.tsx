@@ -2070,8 +2070,12 @@ export function LicensesView({
           {/* Tableau détaillé des essais 7j */}
           <div ref={trialDetailRef} className="scroll-mt-16">
             <SectionCard
-              title={`Détail des téléchargements et essais 7 jours (${filteredTrials.length})`}
+              key={`trial-detail-${Boolean(trialAppFilter)}`}
+              title="Détail des téléchargements et essais 7 jours"
               subtitle="Dates de début, expiration exacte et temps restant par installation"
+              summary={`${filteredTrials.length} ligne(s)`}
+              collapsible
+              defaultOpen={Boolean(trialAppFilter)}
               action={
                 trialAppFilter ? (
                   <Button size="sm" variant="secondary" onClick={() => setTrialAppFilter('')}>
@@ -2193,12 +2197,12 @@ export function LicensesView({
 
           {cfUsage && (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <SectionCard title="Usage journalier (brut D1)">
+              <SectionCard title="Usage journalier (brut D1)" summary="JSON D1" collapsible>
                 <pre className="max-h-56 overflow-auto rounded-lg bg-slate-50 p-2.5 font-mono text-[11px] dark:bg-slate-800/60">
                   {JSON.stringify(cfUsage.usage, null, 2)}
                 </pre>
               </SectionCard>
-              <SectionCard title="Quotas configurés (brut D1)">
+              <SectionCard title="Quotas configurés (brut D1)" summary="JSON D1" collapsible>
                 <pre className="max-h-56 overflow-auto rounded-lg bg-slate-50 p-2.5 font-mono text-[11px] dark:bg-slate-800/60">
                   {JSON.stringify(cfUsage.quotas, null, 2)}
                 </pre>
@@ -2274,8 +2278,10 @@ export function LicensesView({
           </SectionCard>
 
           <SectionCard
-            title={`Clients inactifs depuis 180+ jours (${inactiveClientsList.length})`}
+            title="Clients inactifs depuis 180+ jours"
             subtitle="Clients actifs sans commande, facture ni ticket récent"
+            summary={`${inactiveClientsList.length} client(s)`}
+            collapsible
           >
             {inactiveClientsList.length === 0 ? (
               <p className="text-xs text-slate-500">Aucun client inactif détecté.</p>
@@ -2331,6 +2337,8 @@ export function LicensesView({
           <SectionCard
             title="Vérification en direct des règles AppForge V3"
             subtitle="Contrôle automatique sur vos produits, licences, paiements confirmés et quotas Cloud"
+            summary={`${v3Checks.filter((c) => c.ok).length}/${v3Checks.length} OK`}
+            collapsible
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               {v3Checks.map((chk) => (
@@ -2359,6 +2367,8 @@ export function LicensesView({
           <SectionCard
             title="Politique et Règles de licence AppForge V3 (de A à Z)"
             subtitle="Référentiel complet : architecture Cloudflare D1, formules, modes V3, garde-fou paiement, sécurité des codes et contrat Worker"
+            summary="A → Z · Contrat JSON"
+            collapsible
           >
             <div className="space-y-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
               <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

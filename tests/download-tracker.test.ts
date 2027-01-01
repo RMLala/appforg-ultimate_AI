@@ -20,6 +20,7 @@ import {
   sanitizeShortCode,
 } from '../server/downloadTrackerStore';
 import { registerDownloadTrackerRoutes } from '../server/downloadTrackerRoutes';
+import { parseFileMetadataFromName } from '../src/lib/driveTracker';
 
 async function run() {
   // 1. Google Drive ID extraction
@@ -179,6 +180,35 @@ async function run() {
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+
+  // 8. Metadata extraction & smart app matching (no blind fallback to apps[0])
+  const parsedNoApps = parseFileMetadataFromName(
+    'BIZNAKA-Premium-v2.5.2-release-signed.apk',
+    'application/vnd.android.package-archive',
+    []
+  );
+  assert.equal(parsedNoApps.version, '2.5.2');
+  assert.equal(parsedNoApps.fileType, 'APK');
+  assert.equal(parsedNoApps.suggestedAppName, 'BIZNAKA Premium');
+  assert.equal(parsedNoApps.matchedAppId, '');
+  assert.equal(parsedNoApps.suggestedCode, 'biznaka-premium-v2-5-2');
+
+  const parsedUnmatched = parseFileMetadataFromName(
+    'BIZNAKA-Premium-v2.5.2-release-signed.apk',
+    'application/vnd.android.package-archive',
+    [{ id: 'app_other', name: 'Capillaire Pro', slug: 'capillaire-pro' }]
+  );
+  assert.equal(parsedUnmatched.matchedAppId, '');
+
+  const parsedMatched = parseFileMetadataFromName(
+    'BIZNAKA-Premium-v2.5.2-release-signed.apk',
+    'application/vnd.android.package-archive',
+    [
+      { id: 'app_other', name: 'Capillaire Pro', slug: 'capillaire-pro' },
+      { id: 'app_biz', name: 'BIZNAKA Premium', slug: 'biznaka-premium' },
+    ]
+  );
+  assert.equal(parsedMatched.matchedAppId, 'app_biz');
 
   console.log('ALL DOWNLOAD TRACKER TESTS PASSED');
 }

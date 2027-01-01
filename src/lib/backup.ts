@@ -460,11 +460,12 @@ export function buildAntiSuppressionMergedBackup(
 
 export async function pushCloudBackupToWorker(
   workerUrl: string,
-  cloudOrProofToken: string,
+  cloudSessionToken: string,
   state: WorkspaceState
 ): Promise<{ ok: boolean; snapshotId?: string; bytes: number }> {
-  if (!cloudOrProofToken.trim()) {
-    throw new Error('Aucun jeton Cloud V3.1 actif. Activez une licence Cloud pour synchroniser.');
+  const token = cloudSessionToken.trim();
+  if (!token) {
+    throw new Error('Session Workspace Cloud Worker non ouverte sur ce poste.');
   }
   const base = (workerUrl || DEFAULT_WORKER_URL).trim().replace(/\/$/, '');
   const { filename, json } = buildWorkspaceBackupJson(state);
@@ -472,7 +473,7 @@ export async function pushCloudBackupToWorker(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${cloudOrProofToken.trim()}`,
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       filename,
@@ -483,6 +484,9 @@ export async function pushCloudBackupToWorker(
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Session Workspace Cloud Worker absente ou expirée sur ce poste.');
+    }
     throw new Error(String(data.error || `Sauvegarde Cloud Worker refusée (HTTP ${res.status}).`));
   }
   saveCloudReferenceSnapshot(json);
@@ -495,19 +499,23 @@ export async function pushCloudBackupToWorker(
 
 export async function pullLatestCloudBackupFromWorker(
   workerUrl: string,
-  cloudOrProofToken: string
+  cloudSessionToken: string
 ): Promise<{ json: string; exportedAt?: string; filename?: string }> {
-  if (!cloudOrProofToken.trim()) {
-    throw new Error('Aucun jeton Cloud V3.1 actif.');
+  const token = cloudSessionToken.trim();
+  if (!token) {
+    throw new Error('Session Workspace Cloud Worker non ouverte sur ce poste.');
   }
   const base = (workerUrl || DEFAULT_WORKER_URL).trim().replace(/\/$/, '');
   const res = await fetch(`${base}/v1/workspace/backup`, {
     method: 'GET',
-    headers: { Authorization: `Bearer ${cloudOrProofToken.trim()}` },
+    headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store',
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Session Workspace Cloud Worker absente ou expirée sur ce poste.');
+    }
     throw new Error(String(data.error || `Lecture Cloud Worker refusée (HTTP ${res.status}).`));
   }
   const rawJson =

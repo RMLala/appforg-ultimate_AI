@@ -400,7 +400,12 @@ export function DashboardView({
 
       {/* Alertes + Dernières opérations */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        <SectionCard title="Alertes actives" subtitle="Échéances clients, devis expirés, licences à renouveler">
+        <SectionCard
+          title="Alertes actives"
+          subtitle="Échéances clients, devis expirés, licences à renouveler"
+          summary={`${alerts.length} alerte(s)`}
+          collapsible
+        >
           {alerts.length ? (
             <ul className="divide-y divide-slate-100 dark:divide-slate-800">
               {alerts.slice(0, 8).map((a, i) => (
@@ -425,6 +430,8 @@ export function DashboardView({
         <SectionCard
           title="Dernières opérations"
           subtitle="Extrait du journal d’audit immuable"
+          summary={`${state.audit.length} entrée(s)`}
+          collapsible
           action={
             can(member.role, 'journal', 'r') ? (
               <Button size="sm" variant="ghost" onClick={() => onNavigate('journal')}>

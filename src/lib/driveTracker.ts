@@ -184,6 +184,7 @@ export function inferTrackerFileType(name: string, mimeType = ''): 'APK' | 'HTML
 
 export interface ParsedFileMetadata {
   cleanName: string;
+  suggestedAppName: string;
   version: string;
   fileType: 'APK' | 'HTML' | 'ZIP' | 'PDF' | 'DOC' | 'AUTRE';
   matchedAppId: string;
@@ -200,7 +201,7 @@ function slugPart(raw: string): string {
 }
 
 /**
- * Extracts readable file name, version, file type, best matching app, and suggested short code
+ * Extracts readable file name, suggested app name, version, file type, best matching app, and suggested short code
  * from a local or Drive file name (e.g. "appforge-studio-v1.2.0-release-signed.apk").
  */
 export function parseFileMetadataFromName(
@@ -254,7 +255,6 @@ export function parseFileMetadataFromName(
       matchedAppId = app.id;
     }
   }
-  if (!matchedAppId && apps.length > 0) matchedAppId = apps[0].id;
 
   const baseCode = slugPart(cleaned).slice(0, 18) || 'app';
   const verCode = slugPart(version).slice(0, 10);
@@ -262,6 +262,7 @@ export function parseFileMetadataFromName(
 
   return {
     cleanName: cleaned.slice(0, 120),
+    suggestedAppName: cleaned.slice(0, 80),
     version: version.slice(0, 32),
     fileType,
     matchedAppId,
@@ -398,4 +399,111 @@ export async function uploadFileToDrive(
     shared: Boolean(uploaded.shared),
   };
 }
+
+/** Uploads a workspace JSON backup directly into Google Drive folder « AppForge Studio Backups ». */
+export async function pushBackupJsonToDrive(filename: string, jsonContent: string): Promise<DriveRemoteFile> {
+  if (!driveAccessToken) {
+    throw new Error('Connectez d’abord votre compte Google Drive.');
+  }
+  const folderId = await ensureTrackerFolderInDrive('AppForge Studio Backups');
+  const boundary = `appforge_bak_${Date.now().toString(36)}`;
+  const metadata = {
+    name: filename,
+    mimeType: 'application/json',
+    parents: [folderId],
+  };
+  const body =
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${JSON.stringify(metadata)}\r\n` +
+    `--${boundary}\r\n` +
+    `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+    `${jsonContent}\r\n` +
+    `--${boundary}--`;
+
+  const uploaded = await driveFetch<{
+    id: string;
+    name: string;
+    mimeType?: string;
+    size?: string;
+    modifiedTime?: string;
+    webViewLink?: string;
+    shared?: boolean;
+  }>(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime,webViewLink,shared',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    }
+  );
+
+  return {
+    id: uploaded.id,
+    name: uploaded.name || filename,
+    mimeType: uploaded.mimeType || 'application/json',
+    sizeBytes: uploaded.size ? Number(uploaded.size) || null : new Blob([jsonContent]).size,
+    modifiedTime: uploaded.modifiedTime || new Date().toISOString(),
+    webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(uploaded.id)}/view`,
+    shared: Boolean(uploaded.shared),
+  };
+}
+
+export async function listDriveBackups(limit = 5): Promise<DriveRemoteFile[]> {
+  const params = new URLSearchParams({
+    q: "trashed = false and mimeType != 'application/vnd.google-apps.folder' and (name contains 'appforge-backup-' or name contains 'Backup-appforge-')",
+    pageSize: String(Math.max(1, Math.min(20, limit))),
+    orderBy: 'modifiedTime desc',
+    fields: 'files(id,name,mimeType,size,modifiedTime,webViewLink,shared)',
+  });
+  const data = await driveFetch<{
+    files?: Array<{
+      id: string;
+      name: string;
+      mimeType?: string;
+      size?: string;
+      modifiedTime?: string;
+      webViewLink?: string;
+      shared?: boolean;
+    }>;
+  }>(`https://www.googleapis.com/drive/v3/files?${params.toString()}`);
+
+  return (data.files || []).map((f) => ({
+    id: f.id,
+    name: f.name,
+    mimeType: f.mimeType || 'application/json',
+    sizeBytes: f.size ? Number(f.size) || null : null,
+    modifiedTime: f.modifiedTime || '',
+    webViewLink: f.webViewLink || `https://drive.google.com/file/d/${encodeURIComponent(f.id)}/view`,
+    shared: Boolean(f.shared),
+  }));
+}
+
+export async function downloadDriveFileText(fileId: string): Promise<string> {
+  if (!driveAccessToken) {
+    throw new Error('Connectez d’abord votre compte Google Drive.');
+  }
+  const resp = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: { Authorization: `Bearer ${driveAccessToken}` },
+  });
+  if (resp.status === 401) {
+    driveAccessToken = null;
+    driveConnectedEmail = '';
+    throw new Error('Session Google Drive expirée. Veuillez vous reconnecter.');
+  }
+  if (!resp.ok) {
+    throw new Error(`Lecture du fichier Google Drive impossible (HTTP ${resp.status}).`);
+  }
+  return await resp.text();
+}
+
+export async function pullLatestBackupFromDrive(): Promise<{ file: DriveRemoteFile; json: string } | null> {
+  const backups = await listDriveBackups(1);
+  if (!backups.length) return null;
+  const json = await downloadDriveFileText(backups[0].id);
+  return { file: backups[0], json };
+}
+
 

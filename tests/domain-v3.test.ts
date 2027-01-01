@@ -34,7 +34,13 @@ import {
   estimateBlueprintPrice,
   normalizeBlueprintPolicy,
 } from '../src/domain/blueprint';
-import { buildAntiSuppressionMergedBackup, buildWorkspaceBackupJson, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
+import {
+  buildAntiSuppressionMergedBackup,
+  buildWorkspaceBackupJson,
+  compareLocalVsRemoteSnapshot,
+  pullLatestCloudBackupFromWorker,
+  pushCloudBackupToWorker,
+} from '../src/lib/backup';
 import {
   buildCreateCfLicensePayloads,
   CloudflareError,
@@ -1253,6 +1259,16 @@ async function runStoreTests() {
   await store.deleteLicenseRecord(admin, freeOwnerCreated.id);
   await store.deleteLicenseRecord(admin, keptExt.id);
   await store.deleteLicenseRecord(admin, maskedRow.id);
+
+  // Cloud backup helpers must require an explicit cloudSessionToken cleanly without bogus 401
+  await assert.rejects(
+    () => pushCloudBackupToWorker('https://example.workers.dev', '   ', wsAfterAttach),
+    /Session Workspace Cloud Worker non ouverte/
+  );
+  await assert.rejects(
+    () => pullLatestCloudBackupFromWorker('https://example.workers.dev', ''),
+    /Session Workspace Cloud Worker non ouverte/
+  );
 
   passed += 1;
   console.log('PASS: store CRUD, suppression directe, audit révocation, affectation multi-apps Cloudflare/Pub & démo effaçable');

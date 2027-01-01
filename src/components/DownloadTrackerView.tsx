@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bar,
@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { can, dateTimeFr, formatBytes } from '../domain/domain';
 import { isCapacitorNative } from '../lib/backup';
-import type { MemberRecord, ProductRecord } from '../types';
+import type { CfApp, MemberRecord, ProductRecord } from '../types';
 import {
   downloadTrackerApi,
   type TrackerApp,
@@ -110,6 +110,7 @@ function downloadTextFile(filename: string, content: string, mime = 'text/plain;
 export function DownloadTrackerView({
   member,
   products,
+  cfApps = [],
   aiUser,
   aiAuthBusy,
   onSignInAi,
@@ -117,6 +118,7 @@ export function DownloadTrackerView({
 }: {
   member: MemberRecord;
   products: ProductRecord[];
+  cfApps?: CfApp[];
   aiUser: User | null;
   aiAuthBusy: boolean;
   onSignInAi: () => Promise<void>;
@@ -171,6 +173,7 @@ export function DownloadTrackerView({
   const [fileModalOpen, setFileModalOpen] = useState(false);
   const [editingFile, setEditingFile] = useState<TrackerFile | null>(null);
   const [fAppId, setFAppId] = useState('');
+  const [fNewAppName, setFNewAppName] = useState('');
   const [fName, setFName] = useState('');
   const [fVersion, setFVersion] = useState('1.0.0');
   const [fType, setFType] = useState<TrackerFileType>('APK');
@@ -187,6 +190,7 @@ export function DownloadTrackerView({
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uAppId, setUAppId] = useState('');
+  const [uNewAppName, setUNewAppName] = useState('');
   const [uName, setUName] = useState('');
   const [uVersion, setUVersion] = useState('1.0.0');
   const [uType, setUType] = useState<TrackerFileType>('APK');
@@ -226,6 +230,8 @@ export function DownloadTrackerView({
   const isNativeAndroid = isCapacitorNative();
   const isLocalMode = !aiUser || isNativeAndroid;
 
+  const autoSyncedCatalogueRef = useRef(false);
+
   const loadBootstrap = useCallback(async () => {
     setLoading(true);
     setLoadError('');
@@ -250,6 +256,48 @@ export function DownloadTrackerView({
   useEffect(() => {
     void loadBootstrap();
   }, [loadBootstrap]);
+
+  // Interconnect automatically with Catalogue Studio & Cloudflare D1 when Tracker has 0 apps yet
+  useEffect(() => {
+    if (!canWrite || !data || autoSyncedCatalogueRef.current) return;
+    if (data.apps.length > 0) {
+      autoSyncedCatalogueRef.current = true;
+      return;
+    }
+    const candidates: Array<{ name: string; description: string; slug: string }> = [];
+    const seen = new Set<string>();
+    for (const p of products) {
+      const key = p.name.trim().toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        candidates.push({ name: p.name.trim(), description: p.description || p.category || '', slug: p.identifiant });
+      }
+    }
+    for (const a of cfApps) {
+      const label = (a.name || a.productId).trim();
+      const key = label.toLowerCase();
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        candidates.push({ name: label, description: a.description || '', slug: a.productId });
+      }
+    }
+    if (!candidates.length) return;
+    autoSyncedCatalogueRef.current = true;
+    void (async () => {
+      let createdAny = false;
+      for (const c of candidates) {
+        try {
+          await downloadTrackerApi.createApp(aiUser, c);
+          createdAny = true;
+        } catch {
+          // ignore duplicate slug/name
+        }
+      }
+      if (createdAny) {
+        await loadBootstrap();
+      }
+    })();
+  }, [aiUser, canWrite, cfApps, data, loadBootstrap, products]);
 
   const refreshFiltered = useCallback(async () => {
     try {
@@ -308,6 +356,40 @@ export function DownloadTrackerView({
     () => new Map((data?.stats.linkStats || []).map((s) => [s.linkId, s])),
     [data?.stats.linkStats]
   );
+
+  // Unified App options (Tracker apps + unsynced Catalogue Studio products + unsynced D1 apps)
+  const appSelectorItems = useMemo(() => {
+    const trackerApps = data?.apps || [];
+    const seenNames = new Set(trackerApps.map((a) => a.name.trim().toLowerCase()));
+    const seenSlugs = new Set(trackerApps.map((a) => a.slug.trim().toLowerCase()));
+
+    const unsyncedProducts = products.filter((p) => {
+      const n = p.name.trim().toLowerCase();
+      const s = p.identifiant.trim().toLowerCase();
+      return Boolean(n) && !seenNames.has(n) && (!s || !seenSlugs.has(s));
+    });
+    unsyncedProducts.forEach((p) => {
+      seenNames.add(p.name.trim().toLowerCase());
+      if (p.identifiant) seenSlugs.add(p.identifiant.trim().toLowerCase());
+    });
+
+    const unsyncedCfApps = cfApps.filter((a) => {
+      const label = (a.name || a.productId).trim();
+      const n = label.toLowerCase();
+      const s = a.productId.trim().toLowerCase();
+      return Boolean(n) && !seenNames.has(n) && (!s || !seenSlugs.has(s));
+    });
+
+    const matchCandidates: Array<{ id: string; name: string; slug: string }> = [
+      ...trackerApps.map((a) => ({ id: a.id, name: a.name, slug: a.slug })),
+      ...unsyncedProducts.map((p) => ({ id: `__catalog__:${p.id}`, name: p.name, slug: p.identifiant })),
+      ...unsyncedCfApps.map((a) => ({ id: `__cf__:${a.productId}`, name: a.name || a.productId, slug: a.productId })),
+    ];
+
+    const firstDefaultId = matchCandidates[0]?.id || '__new__';
+
+    return { trackerApps, unsyncedProducts, unsyncedCfApps, matchCandidates, firstDefaultId };
+  }, [cfApps, data?.apps, products]);
 
   const versionsAvailable = useMemo(() => {
     const set = new Set<string>();
@@ -385,10 +467,56 @@ export function DownloadTrackerView({
     }
   };
 
+  const resolveOrCreateAppId = async (selectedAppVal: string, customNewName: string): Promise<string> => {
+    if (selectedAppVal === '__new__') {
+      const cleanName = customNewName.trim();
+      if (!cleanName) {
+        throw new Error('Saisissez le nom de la nouvelle application.');
+      }
+      const created = await downloadTrackerApi.createApp(aiUser, {
+        name: cleanName,
+        description: 'Créée depuis Google Drive',
+      });
+      return created.app.id;
+    }
+    if (selectedAppVal.startsWith('__catalog__:')) {
+      const prodId = selectedAppVal.slice('__catalog__:'.length);
+      const prod = products.find((p) => p.id === prodId);
+      if (!prod) throw new Error('Application du Catalogue introuvable.');
+      const created = await downloadTrackerApi.createApp(aiUser, {
+        name: prod.name,
+        description: prod.description || prod.category || '',
+        slug: prod.identifiant,
+      });
+      return created.app.id;
+    }
+    if (selectedAppVal.startsWith('__cf__:')) {
+      const cfPid = selectedAppVal.slice('__cf__:'.length);
+      const cfApp = cfApps.find((a) => a.productId === cfPid);
+      if (!cfApp) throw new Error('Application Cloudflare D1 introuvable.');
+      const created = await downloadTrackerApi.createApp(aiUser, {
+        name: cfApp.name || cfApp.productId,
+        description: cfApp.description || '',
+        slug: cfApp.productId,
+      });
+      return created.app.id;
+    }
+    if (!selectedAppVal) {
+      throw new Error('Sélectionnez ou créez une application concernée.');
+    }
+    return selectedAppVal;
+  };
+
   const handlePickDriveFile = (df: DriveRemoteFile) => {
-    const parsed = parseFileMetadataFromName(df.name, df.mimeType, data?.apps || []);
+    const parsed = parseFileMetadataFromName(df.name, df.mimeType, appSelectorItems.matchCandidates);
     setEditingFile(null);
-    setFAppId(parsed.matchedAppId || data?.apps?.[0]?.id || '');
+    if (parsed.matchedAppId) {
+      setFAppId(parsed.matchedAppId);
+      setFNewAppName('');
+    } else {
+      setFAppId('__new__');
+      setFNewAppName(parsed.suggestedAppName);
+    }
     setFName(parsed.cleanName);
     setFType(parsed.fileType);
     setFDriveUrl(df.webViewLink || df.id);
@@ -404,7 +532,8 @@ export function DownloadTrackerView({
 
   const openUploadModal = () => {
     setUploadFile(null);
-    setUAppId(data?.apps?.[0]?.id || '');
+    setUAppId(appSelectorItems.firstDefaultId);
+    setUNewAppName('');
     setUName('');
     setUVersion('1.0.0');
     setUType('APK');
@@ -424,11 +553,17 @@ export function DownloadTrackerView({
     setUploadError('');
     setUploadFile(file);
     if (!file) return;
-    const parsed = parseFileMetadataFromName(file.name, file.type, data?.apps || []);
+    const parsed = parseFileMetadataFromName(file.name, file.type, appSelectorItems.matchCandidates);
     setUName(parsed.cleanName);
     setUVersion(parsed.version);
     setUType(parsed.fileType);
-    setUAppId(parsed.matchedAppId || data?.apps?.[0]?.id || '');
+    if (parsed.matchedAppId) {
+      setUAppId(parsed.matchedAppId);
+      setUNewAppName('');
+    } else {
+      setUAppId('__new__');
+      setUNewAppName(parsed.suggestedAppName);
+    }
     setUCode(parsed.suggestedCode);
     setUNotes(`Téléversé depuis appareil (${file.name})`);
     setUploadTotal(file.size);
@@ -439,8 +574,8 @@ export function DownloadTrackerView({
   const handleUploadAndRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadFile) return;
-    if (!uAppId) {
-      setUploadError('Sélectionnez une application concernée.');
+    if (!uAppId || (uAppId === '__new__' && !uNewAppName.trim())) {
+      setUploadError('Sélectionnez une application ou saisissez le nom de la nouvelle application.');
       return;
     }
     if (!isDriveConnected()) {
@@ -451,6 +586,7 @@ export function DownloadTrackerView({
     setUploadError('');
     setUploadProgress(0);
     try {
+      const targetAppId = await resolveOrCreateAppId(uAppId, uNewAppName);
       let folderId: string | undefined;
       if (uUseFolder) {
         folderId = await ensureTrackerFolderInDrive('AppForge Download Tracker');
@@ -468,7 +604,7 @@ export function DownloadTrackerView({
         await setDrivePublicReaderPermission(uploaded.id);
       }
       const res = await downloadTrackerApi.createFile(aiUser, {
-        appId: uAppId,
+        appId: targetAppId,
         name: uName.trim() || uploaded.name,
         version: uVersion.trim() || '1.0.0',
         fileType: uType,
@@ -627,8 +763,9 @@ export function DownloadTrackerView({
         });
         notify('Fichier mis à jour.', 'ok');
       } else {
+        const targetAppId = await resolveOrCreateAppId(fAppId, fNewAppName);
         const res = await downloadTrackerApi.createFile(aiUser, {
-          appId: fAppId,
+          appId: targetAppId,
           name: fName,
           version: fVersion,
           fileType: fType,
@@ -788,7 +925,6 @@ export function DownloadTrackerView({
                 size="sm"
                 variant="secondary"
                 onClick={openUploadModal}
-                disabled={!data?.apps?.length}
               >
                 <Upload className="h-3.5 w-3.5" />
                 Envoyer vers Drive
@@ -798,7 +934,8 @@ export function DownloadTrackerView({
                 variant="primary"
                 onClick={() => {
                   setEditingFile(null);
-                  setFAppId(data?.apps?.[0]?.id || '');
+                  setFAppId(appSelectorItems.firstDefaultId);
+                  setFNewAppName('');
                   setFName('');
                   setFVersion('1.0.0');
                   setFType('APK');
@@ -811,7 +948,6 @@ export function DownloadTrackerView({
                   setFRedirectMode(data?.settings.defaultRedirectMode || 'relay');
                   setFileModalOpen(true);
                 }}
-                disabled={!data?.apps?.length}
               >
                 <Plus className="h-3.5 w-3.5" />
                 Ajouter par lien
@@ -1229,7 +1365,6 @@ export function DownloadTrackerView({
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={!data?.apps.length}
                     onClick={openUploadModal}
                   >
                     <Upload className="h-3.5 w-3.5" /> Envoyer vers Drive
@@ -1237,10 +1372,10 @@ export function DownloadTrackerView({
                   <Button
                     size="sm"
                     variant="secondary"
-                    disabled={!data?.apps.length}
                     onClick={() => {
                       setEditingFile(null);
-                      setFAppId(data?.apps?.[0]?.id || '');
+                      setFAppId(appSelectorItems.firstDefaultId);
+                      setFNewAppName('');
                       setFName('');
                       setFVersion('1.0.0');
                       setFType('APK');
@@ -1873,6 +2008,8 @@ export function DownloadTrackerView({
           <SectionCard
             title="Migration future Cloudflare Workers et D1"
             subtitle="Exportez le schéma SQL D1 et le squelette Worker prêt à déployer"
+            collapsible
+            summary="SQL + TS"
           >
             <p className="mb-3 text-xs text-slate-600 dark:text-slate-300">
               Le module fonctionne immédiatement avec le backend Express intégré et la persistance atomique sur disque.
@@ -1886,6 +2023,8 @@ export function DownloadTrackerView({
           <SectionCard
             title="Procédure de test réel et déploiement"
             subtitle="Vérification de bout en bout sans chiffres simulés"
+            collapsible
+            summary="6 étapes"
           >
             <ol className="list-decimal space-y-1.5 pl-4 text-xs text-slate-600 dark:text-slate-300">
               <li>Créez ou importez une application dans l’onglet <strong>Applications</strong>.</li>
@@ -1933,13 +2072,36 @@ export function DownloadTrackerView({
       >
         <form className="space-y-3" onSubmit={(e) => void handleSaveFile(e)}>
           {!editingFile && (
-            <Field label="Application concernée">
-              <Select value={fAppId} onChange={(e) => setFAppId(e.target.value)} required>
-                {(data?.apps || []).map((a) => (
-                  <option key={a.id} value={a.id}>{a.name}</option>
-                ))}
-              </Select>
-            </Field>
+            <div className="space-y-2">
+              <Field label="Application concernée">
+                <Select value={fAppId} onChange={(e) => setFAppId(e.target.value)} required>
+                  {appSelectorItems.trackerApps.map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                  {appSelectorItems.unsyncedProducts.map((p) => (
+                    <option key={p.id} value={`__catalog__:${p.id}`}>
+                      {p.name} (Catalogue Studio)
+                    </option>
+                  ))}
+                  {appSelectorItems.unsyncedCfApps.map((a) => (
+                    <option key={a.productId} value={`__cf__:${a.productId}`}>
+                      {a.name || a.productId} (Cloudflare D1)
+                    </option>
+                  ))}
+                  <option value="__new__">+ Nouvelle application (créer automatiquement)…</option>
+                </Select>
+              </Field>
+              {fAppId === '__new__' && (
+                <Field label="Nom de la nouvelle application">
+                  <Input
+                    value={fNewAppName}
+                    onChange={(e) => setFNewAppName(e.target.value)}
+                    required
+                    placeholder="Ex : BIZNAKA Premium"
+                  />
+                </Field>
+              )}
+            </div>
           )}
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <Field label="Nom du fichier" className="sm:col-span-2">
@@ -2204,9 +2366,20 @@ export function DownloadTrackerView({
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <Field label="Application détectée">
                     <Select value={uAppId} onChange={(e) => setUAppId(e.target.value)} required disabled={uploadBusy}>
-                      {(data?.apps || []).map((a) => (
+                      {appSelectorItems.trackerApps.map((a) => (
                         <option key={a.id} value={a.id}>{a.name}</option>
                       ))}
+                      {appSelectorItems.unsyncedProducts.map((p) => (
+                        <option key={p.id} value={`__catalog__:${p.id}`}>
+                          {p.name} (Catalogue Studio)
+                        </option>
+                      ))}
+                      {appSelectorItems.unsyncedCfApps.map((a) => (
+                        <option key={a.productId} value={`__cf__:${a.productId}`}>
+                          {a.name || a.productId} (Cloudflare D1)
+                        </option>
+                      ))}
+                      <option value="__new__">+ Nouvelle application (créer automatiquement)…</option>
                     </Select>
                   </Field>
                   <Field label="Type de fichier">
@@ -2217,6 +2390,17 @@ export function DownloadTrackerView({
                     </Select>
                   </Field>
                 </div>
+                {uAppId === '__new__' && (
+                  <Field label="Nom de la nouvelle application">
+                    <Input
+                      value={uNewAppName}
+                      onChange={(e) => setUNewAppName(e.target.value)}
+                      required
+                      disabled={uploadBusy}
+                      placeholder="Ex : BIZNAKA Premium"
+                    />
+                  </Field>
+                )}
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <Field label="Nom du fichier" className="sm:col-span-2">

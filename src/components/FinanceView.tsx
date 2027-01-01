@@ -726,6 +726,8 @@ export function FinanceView({
           <SectionCard
             title="Ventilation des charges par catégorie"
             subtitle="Touchez une catégorie pour ouvrir les dépenses correspondantes"
+            summary={`${summary.chargesParCategorie.length} catégorie(s)`}
+            collapsible
             action={
               canWrite ? (
                 <Button size="sm" variant="secondary" onClick={() => setExpenseModal({ open: true, editing: null })}>

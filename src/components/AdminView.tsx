@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Download, ExternalLink, Flame, FolderOpen, HardDrive, LogIn, LogOut, Plus, RefreshCw, RotateCcw, Trash2, Upload, UserCheck } from 'lucide-react';
+import { Cloud, Download, ExternalLink, Flame, FolderOpen, HardDrive, LogIn, LogOut, Plus, RefreshCw, RotateCcw, Trash2, Upload, UserCheck } from 'lucide-react';
 import {
   can,
   CANONICAL_PRODUCT_ID,
@@ -37,6 +37,14 @@ import {
   type LocalBackupSnapshot,
   type LocalVsCloudComparison,
 } from '../lib/backup';
+import {
+  connectDrive,
+  disconnectDrive,
+  getDriveConnectedEmail,
+  isDriveConnected,
+  pullLatestBackupFromDrive,
+  pushBackupJsonToDrive,
+} from '../lib/driveTracker';
 import { formatRemainingTime, type V31ActivationState } from '../lib/activation';
 import {
   FIREBASE_CONSOLE_URL,
@@ -68,6 +76,7 @@ export function AdminView({
   state,
   member,
   initialTab = 'entreprise',
+  initialTabNonce,
   onNavigate,
   aiUser,
   aiAuthBusy = false,
@@ -94,6 +103,7 @@ export function AdminView({
   state: WorkspaceState;
   member: MemberRecord;
   initialTab?: AdminTab;
+  initialTabNonce?: number;
   onNavigate?: (r: RouteId) => void;
   aiUser: User | null;
   aiAuthBusy?: boolean;
@@ -135,7 +145,7 @@ export function AdminView({
   useEffect(() => {
     setTab(resolveAdminTab(initialTab));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialTab]);
+  }, [initialTab, initialTabNonce]);
 
   // Company form
   const [cfg, setCfg] = useState<CompanyConfig>({ ...state.config });
@@ -160,6 +170,9 @@ export function AdminView({
   const [backupDirName, setBackupDirName] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [driveConnected, setDriveConnected] = useState(() => isDriveConnected());
+  const [driveEmail, setDriveEmail] = useState(() => getDriveConnectedEmail());
+  const [driveBusy, setDriveBusy] = useState(false);
   const [comparison, setComparison] = useState<LocalVsCloudComparison | null>(null);
   const [compareRawJson, setCompareRawJson] = useState<string>('');
 
@@ -196,21 +209,85 @@ export function AdminView({
     return diff;
   };
 
-  const handlePushCloudSnapshot = async () => {
-    const token = activation?.cloudToken || activation?.proofToken || '';
+  const handleConnectDriveForBackup = async (): Promise<boolean> => {
+    setDriveBusy(true);
+    try {
+      const res = await connectDrive();
+      setDriveConnected(true);
+      setDriveEmail(res.email);
+      notify(`Google Drive connecté (${res.email || 'session mémoire'}).`, 'ok');
+      return true;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Connexion Google Drive annulée ou refusée.', 'err');
+      return false;
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
+  const handlePushGoogleDriveBackup = async () => {
     setCloudBusy(true);
     try {
-      const res = await pushCloudBackupToWorker(state.config.workerUrl, token, state);
-      const { json } = buildWorkspaceBackupJson(state);
-      runCompareAgainstJson(json, 'Cloud Cloudflare V3.1 (à jour)');
-      notify(`Instantané envoyé au Cloud Cloudflare V3.1 (${formatBytes(res.bytes)}).`, 'ok');
+      if (!isDriveConnected()) {
+        const connected = await handleConnectDriveForBackup();
+        if (!connected) return;
+      }
+      const { filename, json } = buildWorkspaceBackupJson(state);
+      const uploaded = await pushBackupJsonToDrive(filename, json);
+      saveCloudReferenceSnapshot(json);
+      runCompareAgainstJson(json, `Google Drive (${uploaded.name})`);
+      notify(`Sauvegarde envoyée sur Google Drive (« AppForge Studio Backups/${uploaded.name} »).`, 'ok');
     } catch (err) {
-      const { json } = buildWorkspaceBackupJson(state);
+      if (!isDriveConnected()) {
+        setDriveConnected(false);
+        setDriveEmail('');
+      }
+      notify(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde Google Drive.', 'err');
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handlePushCloudSnapshot = async () => {
+    const cloudSessionToken = activation?.cloudToken?.trim() || '';
+    const { filename, json } = buildWorkspaceBackupJson(state);
+    setCloudBusy(true);
+    try {
+      if (cloudSessionToken) {
+        try {
+          const res = await pushCloudBackupToWorker(state.config.workerUrl, cloudSessionToken, state);
+          runCompareAgainstJson(json, 'Cloud Cloudflare V3.1 (à jour)');
+          notify(`Instantané envoyé au Cloud Cloudflare V3.1 (${formatBytes(res.bytes)}).`, 'ok');
+          return;
+        } catch {
+          // Fall through cleanly to Google Drive / local reference below
+        }
+      }
+
+      if (isDriveConnected()) {
+        const uploaded = await pushBackupJsonToDrive(filename, json);
+        saveCloudReferenceSnapshot(json);
+        runCompareAgainstJson(json, `Google Drive (${uploaded.name})`);
+        notify(`Sauvegarde synchronisée sur Google Drive (${uploaded.name}).`, 'ok');
+        return;
+      }
+
+      saveCloudReferenceSnapshot(json);
+      runCompareAgainstJson(json, 'Référence locale anti-suppression');
+      notify(
+        'Référence locale anti-suppression mise à jour. Connectez Google Drive pour synchroniser automatiquement vos sauvegardes dans le Cloud.',
+        'info'
+      );
+    } catch (err) {
+      if (!isDriveConnected()) {
+        setDriveConnected(false);
+        setDriveEmail('');
+      }
       saveCloudReferenceSnapshot(json);
       runCompareAgainstJson(json, 'Référence locale anti-suppression');
       notify(
         err instanceof Error
-          ? `${err.message} (Référence locale de comparaison mise à jour).`
+          ? `${err.message} (Référence locale anti-suppression mise à jour).`
           : 'Référence locale enregistrée.',
         'info'
       );
@@ -220,22 +297,48 @@ export function AdminView({
   };
 
   const handleCompareCloudVsLocal = async () => {
-    const token = activation?.cloudToken || activation?.proofToken || '';
+    const cloudSessionToken = activation?.cloudToken?.trim() || '';
     setCloudBusy(true);
     try {
-      if (token) {
-        const pulled = await pullLatestCloudBackupFromWorker(state.config.workerUrl, token);
-        const diff = runCompareAgainstJson(pulled.json, `Cloud Worker V3.1 (${pulled.filename || 'dernier instantané'})`);
-        notify(
-          diff.missingLocallyCount > 0
-            ? `${diff.missingLocallyCount} élément(s) Cloud absents en local détectés (protection anti-suppression).`
-            : 'Comparaison Cloud vs Local effectuée.',
-          diff.missingLocallyCount > 0 ? 'info' : 'ok'
-        );
-        return;
+      if (cloudSessionToken) {
+        try {
+          const pulled = await pullLatestCloudBackupFromWorker(state.config.workerUrl, cloudSessionToken);
+          const diff = runCompareAgainstJson(pulled.json, `Cloud Worker V3.1 (${pulled.filename || 'dernier instantané'})`);
+          notify(
+            diff.missingLocallyCount > 0
+              ? `${diff.missingLocallyCount} élément(s) Cloud absents en local détectés (protection anti-suppression).`
+              : 'Comparaison Cloud vs Local effectuée.',
+            diff.missingLocallyCount > 0 ? 'info' : 'ok'
+          );
+          return;
+        } catch {
+          // Fall through cleanly to Drive or local reference
+        }
       }
-    } catch {
-      // Fallback below to saved cloud reference or latest local snapshot
+
+      if (isDriveConnected()) {
+        try {
+          const driveSnap = await pullLatestBackupFromDrive();
+          if (driveSnap) {
+            validateBackupPayload(driveSnap.json);
+            saveCloudReferenceSnapshot(driveSnap.json);
+            const diff = runCompareAgainstJson(driveSnap.json, `Google Drive (${driveSnap.file.name})`);
+            notify(
+              diff.missingLocallyCount > 0
+                ? `${diff.missingLocallyCount} élément(s) présents sur Google Drive absents en local.`
+                : `Comparaison Google Drive vs Local à jour (${driveSnap.file.name}).`,
+              diff.missingLocallyCount > 0 ? 'info' : 'ok'
+            );
+            return;
+          }
+        } catch (err) {
+          if (!isDriveConnected()) {
+            setDriveConnected(false);
+            setDriveEmail('');
+          }
+          notify(err instanceof Error ? err.message : 'Lecture Google Drive impossible.', 'err');
+        }
+      }
     } finally {
       setCloudBusy(false);
     }
@@ -243,12 +346,12 @@ export function AdminView({
     const ref = getSavedCloudReferenceSnapshot();
     const fallbackJson = ref?.rawJson || localBackups[0]?.json;
     if (!fallbackJson) {
-      notify('Aucun instantané Cloud ou référence locale disponible. Cliquez d’abord sur « Sauvegarder vers Cloud V3.1 » ou comparez un fichier JSON.', 'info');
+      notify('Aucune sauvegarde distante ou référence locale trouvée. Utilisez « Sauvegarder sur Google Drive » ou « Instantané navigateur ».', 'info');
       return;
     }
     const diff = runCompareAgainstJson(
       fallbackJson,
-      ref ? 'Dernière référence Cloud connue' : `Instantané local (${localBackups[0].filename})`
+      ref ? 'Dernière référence anti-suppression connue' : `Instantané local (${localBackups[0].filename})`
     );
     notify(
       diff.missingLocallyCount > 0
@@ -372,8 +475,10 @@ export function AdminView({
         <div className="space-y-4">
           {activation && (
             <SectionCard
-              title="Licence & Activation AppForge V3.1 de ce poste"
+              title="Licence et Activation AppForge V3.1 de ce poste"
               subtitle={`Product ID : ${activation.productId} · ID installation : ${activation.installationId}`}
+              summary={`${activation.plan} · ${formatRemainingTime(activation.expiresAt)}`}
+              collapsible
               action={
                 <div className="flex flex-wrap gap-2">
                   {onRevalidateActivation && (
@@ -633,7 +738,12 @@ export function AdminView({
           </SectionCard>
 
           {canWrite && (
-            <SectionCard title="Invitations pré-autorisées" subtitle="Autorisez une adresse e-mail Google avant sa première connexion.">
+            <SectionCard
+              title="Invitations pré-autorisées"
+              subtitle="Autorisez une adresse e-mail Google avant sa première connexion."
+              summary={`${state.invites.length} en attente`}
+              collapsible
+            >
               <form
                 className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-4"
                 onSubmit={async (e) => {
@@ -680,7 +790,12 @@ export function AdminView({
       )}
 
       {tab === 'permissions' && (
-        <SectionCard title="Matrice RBAC des 7 profils" subtitle="Appliquée à la fois dans l’interface et dans les règles de sécurité de la base de données.">
+        <SectionCard
+          title="Matrice RBAC des 7 profils"
+          subtitle="Appliquée à la fois dans l’interface et dans les règles de sécurité de la base de données."
+          summary="7 profils · 15 ressources"
+          collapsible
+        >
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500 dark:border-slate-800">
@@ -746,7 +861,12 @@ export function AdminView({
             )}
           </SectionCard>
 
-          <SectionCard title="Compteurs de numérotation annuelle" subtitle="Incrémentés de façon atomique pour éviter tout doublon.">
+          <SectionCard
+            title="Compteurs de numérotation annuelle"
+            subtitle="Incrémentés de façon atomique pour éviter tout doublon."
+            summary={`${Object.keys(state.counters).length} compteur(s)`}
+            collapsible
+          >
             {Object.keys(state.counters).length === 0 ? (
               <p className="text-xs text-slate-500">Aucun compteur initialisé.</p>
             ) : (
@@ -768,8 +888,8 @@ export function AdminView({
       {tab === 'sauvegarde' && (
         <div className="space-y-4">
           <SectionCard
-            title="Sauvegarde locale & dossier Download/Backup"
-            subtitle="Conserve jusqu’à 5 instantanés locaux dans le navigateur et exporte vos sauvegardes JSON vers votre dossier Download/Backup."
+            title="Sauvegarde locale et dossier Download/Backup"
+            subtitle="Conserve jusqu’à 5 instantanés locaux et exporte vos sauvegardes JSON vers Download/Backup."
             action={
               <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                 <input
@@ -820,89 +940,123 @@ export function AdminView({
                   ? `Dossier cible mémorisé : « ${backupDirName} ». Les sauvegardes y seront enregistrées directement si votre navigateur maintient l’autorisation, sinon téléchargées dans Téléchargements.`
                   : 'Sans sélection directe de dossier (ou dans un aperçu intégré), le navigateur télécharge automatiquement le fichier préfixé Backup- dans votre dossier Téléchargements pour le classer dans Download/Backup.'}
             </p>
-
-            <div className="mt-4">
-              <div className="mb-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Instantanés locaux enregistrés ({localBackups.length}/5)
-              </div>
-              {localBackups.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  Aucun instantané local enregistré pour l’instant. Cliquez sur « Sauvegarder localement + Download/Backup » pour créer votre premier point de restauration.
-                </p>
-              ) : (
-                <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
-                  {localBackups.map((snap) => (
-                    <div key={snap.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                      <div className="min-w-0">
-                        <div className="font-mono font-medium text-slate-900 dark:text-slate-100">{snap.filename}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {dateTimeFr(snap.createdAt)} · {formatBytes(snap.sizeBytes)} · {snap.summary.clients} client(s) ·{' '}
-                          {snap.summary.products} produit(s) · {snap.summary.quotes} devis · {snap.summary.invoices} facture(s) ·{' '}
-                          {snap.summary.licenses} licence(s)
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            downloadTextFile(`Backup-${snap.filename}`, snap.json, 'application/json');
-                            notify(`Téléchargement de Backup-${snap.filename} lancé.`, 'ok');
-                          }}
-                        >
-                          <Download className="h-3.5 w-3.5" /> Télécharger
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            runCompareAgainstJson(snap.json, `Instantané local (${snap.filename})`);
-                            notify('Comparaison anti-suppression générée ci-dessous.', 'info');
-                          }}
-                        >
-                          Comparer
-                        </Button>
-                        {canWrite && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              try {
-                                const validated = validateBackupPayload(snap.json);
-                                setPendingBackup(validated);
-                                notify(`Instantané « ${snap.filename} » prêt pour restauration.`, 'info');
-                              } catch (err) {
-                                notify(err instanceof Error ? err.message : 'Instantané invalide.', 'err');
-                              }
-                            }}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Restaurer
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => {
-                            setLocalBackups(deleteLocalBrowserBackup(snap.id));
-                            notify('Instantané local supprimé.', 'info');
-                          }}
-                        >
-                          <Trash2 className="h-3.5 w-3.5 text-rose-600" />
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </SectionCard>
 
           <SectionCard
-            title="Comparaison Local vs Cloud V3.1 — Protection anti-suppression"
-            subtitle="Compare l’état local actuel avec votre sauvegarde Cloud / référence et fusionne sans jamais perdre de dossiers locaux."
+            title="Instantanés locaux enregistrés"
+            subtitle="Points de restauration conservés dans la mémoire locale de cet appareil"
+            summary={`${localBackups.length}/5`}
+            collapsible
           >
+            {localBackups.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-200 px-3 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                Aucun instantané local enregistré pour l’instant. Cliquez sur « Sauvegarder localement + Download/Backup » ci-dessus pour créer votre premier point de restauration.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                {localBackups.map((snap) => (
+                  <div key={snap.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-mono font-medium text-slate-900 dark:text-slate-100">{snap.filename}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                        {dateTimeFr(snap.createdAt)} · {formatBytes(snap.sizeBytes)} · {snap.summary.clients} client(s) ·{' '}
+                        {snap.summary.products} produit(s) · {snap.summary.quotes} devis · {snap.summary.invoices} facture(s) ·{' '}
+                        {snap.summary.licenses} licence(s)
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          downloadTextFile(`Backup-${snap.filename}`, snap.json, 'application/json');
+                          notify(`Téléchargement de Backup-${snap.filename} lancé.`, 'ok');
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" /> Télécharger
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => {
+                          runCompareAgainstJson(snap.json, `Instantané local (${snap.filename})`);
+                          notify('Comparaison anti-suppression générée ci-dessous.', 'info');
+                        }}
+                      >
+                        Comparer
+                      </Button>
+                      {canWrite && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            try {
+                              const validated = validateBackupPayload(snap.json);
+                              setPendingBackup(validated);
+                              notify(`Instantané « ${snap.filename} » prêt pour restauration.`, 'info');
+                            } catch (err) {
+                              notify(err instanceof Error ? err.message : 'Instantané invalide.', 'err');
+                            }
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Restaurer
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setLocalBackups(deleteLocalBrowserBackup(snap.id));
+                          notify('Instantané local supprimé.', 'info');
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard
+            title="Sauvegarde Cloud, Google Drive et Protection anti-suppression"
+            subtitle="Synchronisez vers votre Google Drive (« AppForge Studio Backups ») ou votre session Cloud V3.1, et comparez avant restauration."
+          >
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="min-w-0">
+                <span className="font-semibold text-slate-800 dark:text-slate-100">Google Drive Cloud : </span>
+                <span className={driveConnected ? 'font-medium text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
+                  {driveConnected ? `Connecté (${driveEmail || 'session active'})` : 'Non connecté'}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {driveConnected ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      disconnectDrive();
+                      setDriveConnected(false);
+                      setDriveEmail('');
+                      notify('Session Google Drive déconnectée.', 'info');
+                    }}
+                  >
+                    <LogOut className="h-3.5 w-3.5" /> Déconnecter Drive
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="secondary" disabled={driveBusy} onClick={() => void handleConnectDriveForBackup()}>
+                    <Cloud className="h-3.5 w-3.5" /> {driveBusy ? 'Connexion…' : 'Connecter Google Drive'}
+                  </Button>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="sm" disabled={cloudBusy} onClick={() => void handleCompareCloudVsLocal()}>
+              <Button variant="primary" size="sm" disabled={cloudBusy || driveBusy} onClick={() => void handlePushGoogleDriveBackup()}>
+                <Cloud className="h-3.5 w-3.5" /> Sauvegarder sur Google Drive
+              </Button>
+              <Button variant="secondary" size="sm" disabled={cloudBusy} onClick={() => void handleCompareCloudVsLocal()}>
                 <RefreshCw className={`h-3.5 w-3.5 ${cloudBusy ? 'animate-spin' : ''}`} /> Comparer Local vs Cloud
               </Button>
               <Button variant="secondary" size="sm" disabled={cloudBusy} onClick={() => void handlePushCloudSnapshot()}>
@@ -981,8 +1135,10 @@ export function AdminView({
           </SectionCard>
 
           <SectionCard
-            title="Importation et migration JSON"
+            title="Importation, données Démo et réinitialisation"
             subtitle="Compatible avec les sauvegardes Phase 1 (asu_v1, schéma 1) et le format actuel (schéma 2)."
+            summary="Import · Démo · Reset"
+            collapsible
           >
             <div className="flex flex-wrap gap-2">
               {canWrite && (
@@ -1059,6 +1215,8 @@ export function AdminView({
           <SectionCard
             title={DISPLAY_APP_NAME}
             subtitle={`Product ID technique : ${CANONICAL_PRODUCT_ID} · Worker V3 central · Made in Madagascar`}
+            summary="Synthèse + Diagnostic"
+            collapsible
           >
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">

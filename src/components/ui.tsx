@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, HelpCircle, Info, Search, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, HelpCircle, Info, Search, X } from 'lucide-react';
 
 export function statusTextClass(label: string): string {
   const t = label.toLowerCase();
@@ -162,27 +162,84 @@ export function SectionCard({
   action,
   children,
   className = '',
+  collapsible = false,
+  defaultOpen,
+  summary,
 }: {
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+  summary?: string;
 }) {
+  const [open, setOpen] = useState<boolean>(() => (defaultOpen !== undefined ? defaultOpen : !collapsible));
+  const isExpanded = collapsible ? open : true;
+
   return (
     <section
       className={`rounded-xl border border-slate-200 bg-white p-3 sm:p-5 dark:border-slate-800 dark:bg-slate-900 ${className}`}
     >
       {(title || action) && (
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2.5 sm:mb-4 sm:gap-3">
-          <div className="min-w-0">
-            {title && <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">{title}</h2>}
-            {subtitle && <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>}
-          </div>
-          {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 ${
+            isExpanded ? 'mb-3 sm:mb-4' : ''
+          }`}
+        >
+          {collapsible ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((v) => !v)}
+              className="group flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg py-0.5 text-left transition-colors hover:text-blue-700 dark:hover:text-blue-300"
+            >
+              <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors group-hover:border-blue-300 group-hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  {title && (
+                    <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">
+                      {title}
+                    </h2>
+                  )}
+                  {summary && (
+                    <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                      {summary}
+                    </span>
+                  )}
+                </div>
+                {subtitle && (
+                  <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>
+                )}
+              </div>
+            </button>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                {title && <h2 className="text-sm font-semibold text-slate-900 sm:text-base dark:text-slate-100">{title}</h2>}
+                {summary && (
+                  <span className="font-mono text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
+                    {summary}
+                  </span>
+                )}
+              </div>
+              {subtitle && <p className="mt-0.5 text-[11px] text-slate-500 sm:text-xs dark:text-slate-400">{subtitle}</p>}
+            </div>
+          )}
+          {action && (
+            <div
+              className="flex flex-wrap items-center gap-2 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {action}
+            </div>
+          )}
         </div>
       )}
-      {children}
+      {isExpanded && children}
     </section>
   );
 }

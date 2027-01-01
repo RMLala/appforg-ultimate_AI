@@ -48,7 +48,6 @@ import {
   type AppLockMeta,
 } from './lib/appLock';
 import {
-  exportBackupToLocalAndDownloads,
   getAutoBackupEnabled,
   isCapacitorNative,
   saveLocalBrowserBackup,
@@ -132,7 +131,7 @@ import type {
   WorkspaceState,
 } from './types';
 import { ActivationScreen } from './components/ActivationScreen';
-import { AdminView } from './components/AdminView';
+import { AdminView, type AdminTab } from './components/AdminView';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { AppearanceModal } from './components/AppearancePanel';
 import { AppLockScreen } from './components/AppLockScreen';
@@ -153,7 +152,9 @@ import { ShareModal } from './components/ShareModal';
 import { AppErrorBoundary, Button, ToastContainer, type ToastMessage } from './components/ui';
 
 interface NavItem {
+  keyId?: string;
   id: RouteId;
+  adminTab?: AdminTab;
   label: string;
   shortLabel: string;
   category: string;
@@ -168,6 +169,7 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
     category: 'Pilotage',
     items: [
       {
+        keyId: 'dashboard',
         id: 'dashboard',
         label: 'Tableau de bord',
         shortLabel: 'Tableau',
@@ -177,6 +179,17 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
         icon: LayoutDashboard,
       },
       {
+        keyId: 'licences',
+        id: 'licences',
+        label: 'Licences Cloud',
+        shortLabel: 'Licences',
+        category: 'Pilotage',
+        res: 'licences',
+        resources: ['licences'],
+        icon: KeyRound,
+      },
+      {
+        keyId: 'finance',
         id: 'finance',
         label: 'Finance',
         shortLabel: 'Finance',
@@ -192,6 +205,7 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
     category: 'Activité Studio',
     items: [
       {
+        keyId: 'crm',
         id: 'crm',
         label: 'Clients',
         shortLabel: 'Clients',
@@ -201,6 +215,17 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
         icon: Users,
       },
       {
+        keyId: 'ventes',
+        id: 'ventes',
+        label: 'Facturation',
+        shortLabel: 'Factures',
+        category: 'Activité Studio',
+        res: 'ventes',
+        resources: ['ventes', 'paiements'],
+        icon: ReceiptText,
+      },
+      {
+        keyId: 'projets',
         id: 'projets',
         label: 'Studio Projets',
         shortLabel: 'Studio',
@@ -211,6 +236,7 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
         icon: FolderKanban,
       },
       {
+        keyId: 'catalogue',
         id: 'catalogue',
         label: 'Applications',
         shortLabel: 'Apps',
@@ -220,24 +246,7 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
         icon: Boxes,
       },
       {
-        id: 'ventes',
-        label: 'Facturation',
-        shortLabel: 'Factures',
-        category: 'Activité Studio',
-        res: 'ventes',
-        resources: ['ventes', 'paiements'],
-        icon: ReceiptText,
-      },
-      {
-        id: 'licences',
-        label: 'Licences Cloud',
-        shortLabel: 'Licences',
-        category: 'Activité Studio',
-        res: 'licences',
-        resources: ['licences'],
-        icon: KeyRound,
-      },
-      {
+        keyId: 'telechargements',
         id: 'telechargements',
         label: 'Téléchargements',
         shortLabel: 'Liens',
@@ -249,13 +258,26 @@ const NAV_GROUPS: Array<{ category: string; items: NavItem[] }> = [
     ],
   },
   {
-    category: 'Système',
+    category: 'Sauvegardes et Système',
     items: [
       {
+        keyId: 'sauvegardes',
         id: 'admin',
+        adminTab: 'sauvegarde',
+        label: 'Sauvegardes',
+        shortLabel: 'Backup',
+        category: 'Sauvegardes et Système',
+        res: 'admin',
+        resources: ['admin'],
+        icon: HardDrive,
+      },
+      {
+        keyId: 'admin',
+        id: 'admin',
+        adminTab: 'entreprise',
         label: 'Paramètres',
         shortLabel: 'Réglages',
-        category: 'Système',
+        category: 'Sauvegardes et Système',
         res: 'admin',
         resources: ['admin', 'journal', 'guide'],
         matchRoutes: ['admin', 'journal', 'guide'],
@@ -349,6 +371,10 @@ export default function App() {
     if (typeof window === 'undefined') return 'dashboard';
     const param = new URLSearchParams(window.location.search).get('section') as RouteId | null;
     return param && param in ROUTE_RESOURCE_MAP ? param : 'dashboard';
+  });
+  const [adminTabState, setAdminTabState] = useState<{ tab?: AdminTab; nonce: number }>({
+    tab: undefined,
+    nonce: 0,
   });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -670,8 +696,28 @@ export default function App() {
   );
   const visibleNav = useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
   const currentNav =
-    visibleNav.find((n) => n.id === route || n.matchRoutes?.includes(route)) || visibleNav[0];
-  const mobileQuickNav = visibleNav.slice(0, 4);
+    visibleNav.find((n) => {
+      if (n.adminTab === 'sauvegarde') {
+        return route === 'admin' && adminTabState.tab === 'sauvegarde';
+      }
+      if (n.id === 'admin') {
+        return (route === 'admin' && adminTabState.tab !== 'sauvegarde') || Boolean(n.matchRoutes?.includes(route));
+      }
+      return n.id === route || Boolean(n.matchRoutes?.includes(route));
+    }) || visibleNav[0];
+  const mobileQuickNav = useMemo(() => {
+    const priorityKeys = ['dashboard', 'licences', 'sauvegardes', 'admin'];
+    const picked: NavItem[] = [];
+    for (const key of priorityKeys) {
+      const found = visibleNav.find((n) => (n.keyId || n.id) === key);
+      if (found && !picked.includes(found)) picked.push(found);
+    }
+    for (const item of visibleNav) {
+      if (picked.length >= 4) break;
+      if (!picked.includes(item)) picked.push(item);
+    }
+    return picked.slice(0, 4);
+  }, [visibleNav]);
 
   // V3.1 Launch Verification Splash (Logo + Version, sans skeleton)
   if (!activationChecked) {
@@ -739,8 +785,18 @@ export default function App() {
     );
   }
 
-  const navigate = (next: RouteId) => {
+  const navigate = (next: RouteId, adminTab?: AdminTab) => {
     setRoute(next);
+    if (next === 'admin') {
+      setAdminTabState((prev) => ({
+        tab: adminTab ?? 'entreprise',
+        nonce: prev.nonce + 1,
+      }));
+    } else if (next === 'journal') {
+      setAdminTabState((prev) => ({ tab: 'audit', nonce: prev.nonce + 1 }));
+    } else if (next === 'guide') {
+      setAdminTabState((prev) => ({ tab: 'guide', nonce: prev.nonce + 1 }));
+    }
     setMobileMenuOpen(false);
   };
 
@@ -776,12 +832,12 @@ export default function App() {
                 </div>
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = currentNav?.id === item.id;
+                  const active = (currentNav?.keyId || currentNav?.id) === (item.keyId || item.id);
                   return (
                     <button
-                      key={item.id}
+                      key={item.keyId || item.id}
                       type="button"
-                      onClick={() => navigate(item.id)}
+                      onClick={() => navigate(item.id, item.adminTab)}
                       className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
                         active
                           ? 'nav-accent-active font-semibold'
@@ -888,12 +944,12 @@ export default function App() {
                     </div>
                     {group.items.map((item) => {
                       const Icon = item.icon;
-                      const active = currentNav?.id === item.id;
+                      const active = (currentNav?.keyId || currentNav?.id) === (item.keyId || item.id);
                       return (
                         <button
-                          key={item.id}
+                          key={item.keyId || item.id}
                           type="button"
-                          onClick={() => navigate(item.id)}
+                          onClick={() => navigate(item.id, item.adminTab)}
                           className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium ${
                             active
                               ? 'nav-accent-active font-semibold'
@@ -975,10 +1031,47 @@ export default function App() {
                 </h1>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {canAccessRoute(member.role, 'licences') && (
+                <Button
+                  size="sm"
+                  variant={route === 'licences' ? 'primary' : 'secondary'}
+                  className="px-2 sm:px-2.5"
+                  title="Licences Cloud et Activations"
+                  onClick={() => navigate('licences')}
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Licences</span>
+                </Button>
+              )}
+              {can(member.role, 'admin', 'r') && (
+                <Button
+                  size="sm"
+                  variant={route === 'admin' && adminTabState.tab === 'sauvegarde' ? 'primary' : 'secondary'}
+                  className="px-2 sm:px-2.5"
+                  title="Sauvegardes locales, Download/Backup et Google Drive"
+                  onClick={() => navigate('admin', 'sauvegarde')}
+                >
+                  <HardDrive className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Sauvegardes</span>
+                </Button>
+              )}
+              {can(member.role, 'admin', 'r') && (
+                <Button
+                  size="sm"
+                  variant={route === 'admin' && adminTabState.tab !== 'sauvegarde' ? 'primary' : 'secondary'}
+                  className="px-2 sm:px-2.5"
+                  title="Paramètres, Sécurité et Administration"
+                  onClick={() => navigate('admin', 'entreprise')}
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                  <span className="hidden xl:inline">Paramètres</span>
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
+                className="px-2 sm:px-2.5"
                 title="Recherche globale (Ctrl+K)"
                 onClick={() => setCommandPaletteOpen(true)}
               >
@@ -986,53 +1079,26 @@ export default function App() {
                 <span className="hidden xl:inline">Rechercher</span>
               </Button>
               <PWAInstallButton compact />
-              {can(member.role, 'admin', 'r') && (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="hidden sm:inline-flex"
-                  title="Sauvegarder localement et exporter vers Download/backup"
-                  onClick={async () => {
-                    try {
-                      const res = await exportBackupToLocalAndDownloads(state);
-                      notify(
-                        res.delivery === 'capacitor'
-                          ? `Sauvegarde locale + enregistrée dans ${res.folderName}/${res.snapshot.filename}.`
-                          : res.delivery === 'directory'
-                            ? `Sauvegarde locale + enregistrée dans le dossier « ${res.folderName} ».`
-                            : `Sauvegarde locale + téléchargée (Backup-${res.snapshot.filename}) dans Téléchargements.`,
-                        'ok'
-                      );
-                    } catch (err) {
-                      notify(friendlyErrorMessage(err), 'err');
-                    }
-                  }}
-                >
-                  <HardDrive className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Sauvegarder</span>
-                </Button>
-              )}
               <Button
                 size="sm"
                 variant="secondary"
-                title="Personnaliser le thème, la couleur et la police"
-                onClick={() => setAppearanceOpen(true)}
-                className="hidden sm:inline-flex"
+                className="px-2 sm:px-2.5"
+                title="Assistant IA"
+                onClick={() => setAiDrawerOpen(true)}
               >
-                <Palette className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">Apparence</span>
+                <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <span className="hidden lg:inline">IA</span>
               </Button>
               <Button
                 size="sm"
-                variant="primary"
-                onClick={() => setAiDrawerOpen(true)}
+                variant="secondary"
+                className="px-2 sm:px-2.5"
+                title="Actualiser"
+                disabled={loadingData}
+                onClick={() => void refresh()}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Assistant IA</span>
-              </Button>
-              <Button size="sm" variant="secondary" disabled={loadingData} onClick={() => void refresh()}>
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                <span className="hidden md:inline">Actualiser</span>
+                <span className="hidden xl:inline">Actualiser</span>
               </Button>
             </div>
           </header>
@@ -1391,6 +1457,7 @@ export default function App() {
                 <DownloadTrackerView
                   member={member}
                   products={state.products}
+                  cfApps={cfApps}
                   aiUser={aiUser}
                   aiAuthBusy={aiAuthBusy}
                   onSignInAi={handleSignInAi}
@@ -1438,7 +1505,8 @@ export default function App() {
                 <AdminView
                   state={state}
                   member={member}
-                  initialTab={route === 'journal' ? 'audit' : route === 'guide' ? 'guide' : undefined}
+                  initialTab={adminTabState.tab || (route === 'journal' ? 'audit' : route === 'guide' ? 'guide' : 'entreprise')}
+                  initialTabNonce={adminTabState.nonce}
                   onNavigate={navigate}
                   aiUser={aiUser}
                   aiAuthBusy={aiAuthBusy}
@@ -1492,12 +1560,12 @@ export default function App() {
         >
           {mobileQuickNav.map((item) => {
             const Icon = item.icon;
-            const active = currentNav?.id === item.id;
+            const active = (currentNav?.keyId || currentNav?.id) === (item.keyId || item.id);
             return (
               <button
-                key={item.id}
+                key={item.keyId || item.id}
                 type="button"
-                onClick={() => navigate(item.id)}
+                onClick={() => navigate(item.id, item.adminTab)}
                 className={`flex min-h-[56px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-medium transition-colors ${
                   active ? 'accent-text font-semibold' : 'text-slate-500 dark:text-slate-400'
                 }`}
