@@ -667,7 +667,7 @@ export function validateLicenseEmission(params: {
     params.plan === 'essai 7 jours' ||
     Boolean(params.freeDirect);
 
-  if (!isOwner && !params.product) {
+  if (!isOwner && !params.product && !params.freeDirect) {
     return 'Application / produit introuvable.';
   }
   if (!isOwner && params.product && params.product.status !== 'actif') {

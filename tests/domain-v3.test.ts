@@ -35,7 +35,14 @@ import {
   normalizeBlueprintPolicy,
 } from '../src/domain/blueprint';
 import { buildAntiSuppressionMergedBackup, buildWorkspaceBackupJson, compareLocalVsRemoteSnapshot } from '../src/lib/backup';
-import { normalizeCfApp, normalizeCfLicense, normalizeCfTrial } from '../src/lib/cloudflare';
+import {
+  buildCreateCfLicensePayloads,
+  isMaskedLicenseCode,
+  normalizeCfApp,
+  normalizeCfLicense,
+  normalizeCfTrial,
+  resolveVisibleCfCode,
+} from '../src/lib/cloudflare';
 import type { WorkspaceState } from '../src/types';
 
 function makeEmptyState(): WorkspaceState {
@@ -945,6 +952,156 @@ async function runStoreTests() {
   assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === directAdId));
   assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === cfAllId));
   assert.ok(wsAfterClearDemo.expenses.some((e) => e.id === selectedId));
+
+  // 7. Attribution OWNER MASTER + résolution / synchronisation des codes D1 complets
+  const ownerPayloads = buildCreateCfLicensePayloads({
+    productId: 'appforge-studio',
+    customerName: '',
+    plan: 'owner',
+    licenseMode: 'owner_master',
+    maxDevices: 10,
+    paymentReference: '',
+    freeDirect: true,
+  });
+  assert.equal(ownerPayloads.primary.productId, 'APPFORGE-STUDIO');
+  assert.equal(ownerPayloads.primary.plan, 'owner');
+  assert.equal(ownerPayloads.primary.licenseType, 'owner');
+  assert.equal(ownerPayloads.primary.licenseMode, 'owner_master');
+  assert.equal(ownerPayloads.primary.ownerMaster, true);
+  assert.equal(ownerPayloads.primary.paymentConfirmed, true);
+  assert.equal(ownerPayloads.primary.paymentReference, 'OWNER-LIBRE');
+  assert.ok(ownerPayloads.fallback);
+  assert.equal(ownerPayloads.fallback!.plan, 'lifetime');
+  assert.equal(ownerPayloads.fallback!.licenseType, 'lifetime');
+  assert.equal(ownerPayloads.fallback!.licenseMode, 'owner_master');
+  assert.equal(ownerPayloads.fallback!.ownerMaster, true);
+
+  const cfPlain = normalizeCfLicense({
+    id: 'lic-plain-1',
+    product_id: 'CPV_PRO',
+    license_code: 'AF-CPV-9988-7766',
+    code_prefix: 'AF-CPV-9988',
+    owner_master: true,
+    plan: 'lifetime',
+  });
+  assert.equal(cfPlain.code, 'AF-CPV-9988-7766');
+  assert.equal(cfPlain.licenseMode, 'owner_master');
+
+  const cfHashedOnly = normalizeCfLicense({
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    product_id: 'APPFORGE-STUDIO',
+    code_prefix: 'AF-OWN-1122',
+    code: 'AF-OWN-1122…',
+    plan: 'annual',
+  });
+  assert.equal(cfHashedOnly.code, undefined);
+  assert.equal(isMaskedLicenseCode('AF-OWN-1122…'), true);
+  assert.equal(isMaskedLicenseCode('CF-D1-12345678'), true);
+  assert.equal(isMaskedLicenseCode('AF-OWN-1122-3344'), false);
+
+  // Create OWNER MASTER & standard freeDirect licenses freely with all fields optional (empty product/client/ref)
+  const freeOwnerCreated = await store.createLicenseRecord(admin, wsAfterClearDemo, {
+    type: 'owner',
+    licenseMode: 'owner_master',
+    maxDevices: '10',
+    freeDirect: true,
+  });
+  assert.ok(freeOwnerCreated.licenseKey);
+
+  const freeAnnualOptional = await store.createLicenseRecord(admin, wsAfterClearDemo, {
+    type: 'annual',
+    licenseMode: 'individual',
+    freeDirect: true,
+  });
+  assert.ok(freeAnnualOptional.licenseKey);
+
+  const cfOptionalPayloads = buildCreateCfLicensePayloads({
+    productId: '',
+    customerName: '',
+    plan: 'annual',
+    licenseMode: 'individual',
+    maxDevices: 3,
+    paymentReference: '',
+  });
+  assert.equal(cfOptionalPayloads.primary.productId, 'APPFORGE-STUDIO');
+  assert.equal(cfOptionalPayloads.primary.customerName, 'Titulaire libre');
+  assert.equal(cfOptionalPayloads.primary.paymentReference, 'GRATUIT-DIRECT');
+  assert.equal(cfOptionalPayloads.primary.freeDirect, true);
+  assert.equal(cfOptionalPayloads.primary.paymentConfirmed, true);
+
+  await store.deleteLicenseRecord(admin, freeAnnualOptional.id);
+
+  const extSynced = await store.createLicenseRecord(admin, wsAfterClearDemo, {
+    productCodeOverride: 'EXT-CLOUD-APP',
+    productNameOverride: 'External Cloud App',
+    cfLicenseId: 'cf-ext-99',
+    type: 'annual',
+    licenseMode: 'individual',
+    maxDevices: '3',
+    paymentReference: 'MVOLA-EXT-1',
+    workerSynced: true,
+    maskedKey: 'AF-EXT-4455-6677',
+  });
+  assert.equal(extSynced.licenseKey, 'AF-EXT-4455-6677');
+
+  const wsWithExt = await store.loadWorkspace(admin);
+  // resolveVisibleCfCode resolves from cf.code -> issuedCfCodes -> localLicenses (cfLicenseId or unique prefix)
+  assert.equal(
+    resolveVisibleCfCode({ id: 'cf-ext-99', productId: 'EXT-CLOUD-APP', codePrefix: 'AF-EXT-4455' }, {}, wsWithExt.licenses),
+    'AF-EXT-4455-6677'
+  );
+  assert.equal(
+    resolveVisibleCfCode({ id: 'other-id', productId: 'EXT-CLOUD-APP', codePrefix: 'AF-EXT-4455' }, {}, wsWithExt.licenses),
+    'AF-EXT-4455-6677'
+  );
+  assert.equal(
+    resolveVisibleCfCode({ id: 'masked-only', productId: 'EXT-CLOUD-APP', codePrefix: 'AF-NONE' }, {}, [
+      { cfLicenseId: 'masked-only', licenseKey: 'CF-D1-MASKED', productCode: 'EXT-CLOUD-APP' },
+    ]),
+    undefined
+  );
+
+  // syncCfLicensesToLocal must preserve plaintext local key when D1 only sends codePrefix, and upgrade masked key if cf.code arrives
+  await store.syncCfLicensesToLocal(admin, [
+    normalizeCfLicense({
+      id: 'cf-ext-99',
+      product_id: 'EXT-CLOUD-APP',
+      code_prefix: 'AF-EXT-4455',
+      customer_name: 'Client Sync',
+      plan: 'annual',
+      license_mode: 'individual',
+      max_devices: 3,
+      status: 'active',
+    }),
+    normalizeCfLicense({
+      id: 'cf-masked-200',
+      product_id: 'EXT-CLOUD-APP',
+      code_prefix: 'AF-NEW-2233',
+      customer_name: 'Client Masked',
+      plan: 'monthly',
+      license_mode: 'individual',
+      max_devices: 2,
+      status: 'active',
+    }),
+  ]);
+  const wsAfterD1Sync = await store.loadWorkspace(admin);
+  const keptExt = wsAfterD1Sync.licenses.find((l) => l.cfLicenseId === 'cf-ext-99')!;
+  assert.equal(keptExt.licenseKey, 'AF-EXT-4455-6677');
+  const maskedRow = wsAfterD1Sync.licenses.find((l) => l.cfLicenseId === 'cf-masked-200')!;
+  assert.equal(maskedRow.licenseKey, 'AF-NEW-2233…');
+
+  // Attach manual recovered code via updateLicenseRecord, then verify
+  await store.updateLicenseRecord(admin, wsAfterD1Sync, maskedRow.id, { licenseKey: 'AF-NEW-2233-8899' }, 'Code associé');
+  const wsAfterAttach = await store.loadWorkspace(admin);
+  assert.equal(
+    wsAfterAttach.licenses.find((l) => l.cfLicenseId === 'cf-masked-200')?.licenseKey,
+    'AF-NEW-2233-8899'
+  );
+
+  // Clean up the 3 created test licenses
+  await store.deleteLicenseRecord(admin, freeOwnerCreated.id);
+  await store.deleteLicenseRecord(admin, keptExt.id);
+  await store.deleteLicenseRecord(admin, maskedRow.id);
 
   passed += 1;
   console.log('PASS: store CRUD, suppression directe, audit révocation, affectation multi-apps Cloudflare/Pub & démo effaçable');

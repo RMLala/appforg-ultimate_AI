@@ -19,6 +19,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from './firebase';
+import { isMaskedLicenseCode } from './cloudflare';
 import {
   addDaysIso,
   can,
@@ -1370,10 +1371,13 @@ export async function createLicenseRecord(
   const isOwner = data.type === 'owner' || data.licenseMode === 'owner_master';
   const rawProdId = cleanStr(data.productId, 128);
   const rawCode = normalizeProductCode(data.productCodeOverride || rawProdId || '');
-  const matchedProduct = ws.products.find(
-    (p) => (rawProdId && p.id === rawProdId) || (rawCode && p.identifiant.toUpperCase() === rawCode)
-  );
-  if (!matchedProduct && !isOwner) fail('Application / produit introuvable.');
+  const matchedProduct =
+    ws.products.find((p) => (rawProdId && p.id === rawProdId) || (rawCode && p.identifiant.toUpperCase() === rawCode)) ||
+    (!rawProdId && !rawCode ? ws.products.find((p) => p.status === 'actif') || ws.products[0] : undefined);
+  const isFreeOrDirect = Boolean(data.freeDirect) || data.type === 'test_day' || data.type === 'essai 7 jours';
+  if (!matchedProduct && !isOwner && !isFreeOrDirect && !(data.workerSynced && rawCode)) {
+    fail('Application / produit introuvable.');
+  }
 
   const resolvedCode = matchedProduct?.identifiant || rawCode || CANONICAL_PRODUCT_ID;
   const resolvedProductId = matchedProduct?.id || resolvedCode;
@@ -1530,6 +1534,7 @@ export async function updateLicenseRecord(
   licenseId: string,
   patch: Partial<{
     status: LicenseStatus;
+    licenseKey: string;
     expiresAt: string;
     maxDevices: number;
     cloudEnabled: boolean;
@@ -1551,6 +1556,10 @@ export async function updateLicenseRecord(
   const updated: LicenseRecord = { ...lic };
 
   if (patch.status !== undefined) updated.status = patch.status;
+  if (patch.licenseKey !== undefined) {
+    const cleanedKey = cleanStr(patch.licenseKey, 160);
+    if (cleanedKey) updated.licenseKey = cleanedKey;
+  }
   if (patch.expiresAt !== undefined) updated.expiresAt = cleanStr(patch.expiresAt, 10);
   if (patch.maxDevices !== undefined) {
     updated.maxDevices = Math.round(parseStrictNumber(patch.maxDevices, 'Appareils max', { min: 1, max: 10 }));
@@ -1741,7 +1750,9 @@ export async function syncCfLicensesToLocal(
     const status = mapCfStatusToLocal(cf.status);
     const expiresAt = cf.expiresAt ? String(cf.expiresAt).slice(0, 10) : '';
     const issuedAt = cf.createdAt ? String(cf.createdAt).slice(0, 10) : isoDay();
-    const maskedKey = cf.codePrefix ? `${cf.codePrefix}…` : `CF-D1-${cf.id.slice(0, 8).toUpperCase()}`;
+    const plainCfCode = cf.code && !isMaskedLicenseCode(cf.code) ? cf.code.trim() : '';
+    const resolvedKey =
+      plainCfCode || (cf.codePrefix ? `${cf.codePrefix}…` : `CF-D1-${cf.id.slice(0, 8).toUpperCase()}`);
     const devices = Array.isArray(cf.devices)
       ? cf.devices.slice(0, 10).map((d) => ({
           id: String(d.deviceId || d.id || uid()),
@@ -1751,13 +1762,21 @@ export async function syncCfLicensesToLocal(
       : [];
 
     const existingIdx = ws.licenses.findIndex(
-      (l) => l.cfLicenseId === cf.id || (cf.codePrefix && l.licenseKey.startsWith(cf.codePrefix))
+      (l) =>
+        l.cfLicenseId === cf.id ||
+        (plainCfCode && l.licenseKey.trim().toUpperCase() === plainCfCode.toUpperCase()) ||
+        (cf.codePrefix && l.licenseKey.toUpperCase().startsWith(cf.codePrefix.toUpperCase()))
     );
 
     if (existingIdx >= 0) {
       const cur = ws.licenses[existingIdx];
+      const nextLicenseKey =
+        plainCfCode && (isMaskedLicenseCode(cur.licenseKey) || cur.licenseKey.trim() === '')
+          ? plainCfCode
+          : plainCfCode || cur.licenseKey;
       ws.licenses[existingIdx] = {
         ...cur,
+        licenseKey: nextLicenseKey,
         cfLicenseId: cf.id,
         productId: prod.id,
         productCode: prod.identifiant,
@@ -1783,7 +1802,7 @@ export async function syncCfLicensesToLocal(
       ws.licenses.push({
         id: sanitizeId(uid()),
         number,
-        licenseKey: maskedKey,
+        licenseKey: resolvedKey,
         cfLicenseId: cf.id,
         productId: prod.id,
         productCode: prod.identifiant,

@@ -570,6 +570,7 @@ export interface CfDevice {
 export interface CfLicense {
   id: string;
   productId: string;
+  code?: string;
   codePrefix?: string;
   customerName: string;
   customerEmail?: string;

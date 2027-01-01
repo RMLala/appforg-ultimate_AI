@@ -7,8 +7,9 @@ import type {
   CfSession,
   CfTrial,
   LicenseMode,
+  LicenseRecord,
 } from '../types';
-import { DEFAULT_WORKER_URL, isValidSafeUrl } from '../domain/domain';
+import { CANONICAL_PRODUCT_ID, DEFAULT_WORKER_URL, isValidSafeUrl } from '../domain/domain';
 
 const TIMEOUT_MS = 12000;
 
@@ -175,12 +176,91 @@ function unwrapArray(data: unknown, keys: string[]): unknown[] {
   return [];
 }
 
-function normalizeLicenseMode(raw: unknown, plan: string): LicenseMode {
+function normalizeLicenseMode(raw: unknown, plan: string, ownerMaster?: boolean): LicenseMode {
   const s = String(raw || '').toLowerCase();
   const p = String(plan || '').toLowerCase();
-  if (s === 'owner_master' || p === 'owner' || p === 'owner_master') return 'owner_master';
+  if (ownerMaster || s === 'owner_master' || p === 'owner' || p === 'owner_master') return 'owner_master';
   if (s === 'collaborative' || s === 'collab' || s === 'workspace') return 'collaborative';
   return 'individual';
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isMaskedLicenseCode(value?: string | null): boolean {
+  const s = String(value || '').trim();
+  if (!s) return true;
+  if (s.includes('…') || s.includes('...') || s.includes('*') || s.includes('•')) return true;
+  if (/^CF-(D1|SYNC)-/i.test(s)) return true;
+  return false;
+}
+
+export function extractPlainCfCode(
+  obj: Record<string, unknown>,
+  id: string,
+  codePrefix?: string
+): string | undefined {
+  const candidates = [
+    'code',
+    'licenseCode',
+    'license_code',
+    'licenseKey',
+    'license_key',
+    'activationCode',
+    'activation_code',
+    'rawCode',
+    'raw_code',
+    'plainCode',
+    'plain_code',
+    'key',
+  ];
+  const prefixClean = (codePrefix || '').trim().toUpperCase();
+  const idClean = (id || '').trim().toUpperCase();
+  for (const field of candidates) {
+    const rawVal = obj[field];
+    if (typeof rawVal !== 'string') continue;
+    const trimmed = rawVal.trim();
+    if (!trimmed || isMaskedLicenseCode(trimmed)) continue;
+    const upper = trimmed.toUpperCase();
+    if (prefixClean && upper === prefixClean) continue;
+    if (idClean && upper === idClean && UUID_RE.test(trimmed)) continue;
+    return trimmed;
+  }
+  return undefined;
+}
+
+export function resolveVisibleCfCode(
+  lic: Pick<CfLicense, 'id' | 'productId' | 'code' | 'codePrefix'>,
+  issuedCfCodes: Record<string, string> = {},
+  localLicenses: Array<Pick<LicenseRecord, 'cfLicenseId' | 'licenseKey' | 'productCode'>> = []
+): string | undefined {
+  if (lic.code && !isMaskedLicenseCode(lic.code)) {
+    return lic.code.trim();
+  }
+  const stored = issuedCfCodes[lic.id];
+  if (stored && !isMaskedLicenseCode(stored)) {
+    return stored.trim();
+  }
+  const exactLocal = localLicenses.find(
+    (l) => l.cfLicenseId === lic.id && !isMaskedLicenseCode(l.licenseKey)
+  );
+  if (exactLocal) {
+    return exactLocal.licenseKey.trim();
+  }
+  const prefix = (lic.codePrefix || '').trim().toUpperCase();
+  if (prefix.length >= 4) {
+    const prefixMatches = localLicenses.filter(
+      (l) => !isMaskedLicenseCode(l.licenseKey) && l.licenseKey.trim().toUpperCase().startsWith(prefix)
+    );
+    const pid = (lic.productId || '').trim().toUpperCase();
+    const scopedMatches = pid
+      ? prefixMatches.filter((l) => (l.productCode || '').trim().toUpperCase() === pid)
+      : prefixMatches;
+    const finalMatches = scopedMatches.length > 0 ? scopedMatches : prefixMatches;
+    if (finalMatches.length === 1) {
+      return finalMatches[0].licenseKey.trim();
+    }
+  }
+  return undefined;
 }
 
 export function normalizeCfDevice(raw: unknown): CfDevice {
@@ -246,17 +326,22 @@ export function normalizeCfLicense(raw: unknown): CfLicense {
   const obj = asRecord(raw);
   const cloudObj = asRecord(obj.cloud);
   const plan = strVal(obj, 'plan', 'licenseType', 'license_type') || 'annual';
-  const mode = normalizeLicenseMode(strVal(obj, 'licenseMode', 'license_mode', 'mode'), plan);
+  const ownerMaster = optBoolVal(obj, 'ownerMaster', 'owner_master', 'isOwner', 'is_owner');
+  const mode = normalizeLicenseMode(strVal(obj, 'licenseMode', 'license_mode', 'mode'), plan, ownerMaster);
   const rawDevices = Array.isArray(obj.devices) ? obj.devices : [];
   const devices = rawDevices.map(normalizeCfDevice);
   const activations =
     optNumVal(obj, 'activations', 'activationsCount', 'activations_count', 'deviceCount', 'device_count') ??
     (devices.length > 0 ? devices.length : 0);
+  const id = strVal(obj, 'id', 'licenseId', 'license_id');
+  const codePrefix = strVal(obj, 'codePrefix', 'code_prefix', 'keyPrefix', 'key_prefix', 'maskedCode') || undefined;
+  const code = extractPlainCfCode(obj, id, codePrefix);
 
   return {
-    id: strVal(obj, 'id', 'licenseId', 'license_id'),
+    id,
     productId: strVal(obj, 'productId', 'product_id', 'appId', 'app_id').toUpperCase(),
-    codePrefix: strVal(obj, 'codePrefix', 'code_prefix', 'keyPrefix', 'key_prefix', 'maskedCode') || undefined,
+    ...(code ? { code } : {}),
+    codePrefix,
     customerName: strVal(obj, 'customerName', 'customer_name', 'clientName', 'client_name', 'holderName') || 'Titulaire D1',
     customerEmail: strVal(obj, 'customerEmail', 'customer_email', 'email') || undefined,
     customerPhone: strVal(obj, 'customerPhone', 'customer_phone', 'phone', 'telephone') || undefined,
@@ -707,27 +792,164 @@ export interface CreateCfLicenseResult {
   createdAt: string;
 }
 
+export interface CreateCfLicenseInput {
+  productId: string;
+  customerName: string;
+  customerEmail?: string;
+  plan: 'test_day' | 'monthly' | 'annual' | 'lifetime' | 'owner';
+  licenseMode: LicenseMode;
+  maxDevices: number;
+  paymentReference: string;
+  freeDirect?: boolean;
+}
+
+export function buildCreateCfLicensePayloads(input: CreateCfLicenseInput): {
+  primary: Record<string, unknown>;
+  fallback?: Record<string, unknown>;
+} {
+  const isOwner = input.plan === 'owner' || input.licenseMode === 'owner_master';
+  const isFreeOrTrial = Boolean(input.freeDirect) || input.plan === 'test_day' || !input.paymentReference.trim();
+  const cleanProductId = input.productId.trim().toUpperCase() || CANONICAL_PRODUCT_ID;
+  const cleanCustomerName =
+    input.customerName.trim() || (isOwner ? 'Propriétaire OWNER MASTER' : 'Titulaire libre');
+  const cleanEmail = input.customerEmail?.trim() || undefined;
+  const cleanMaxDevices = Math.min(10, Math.max(1, Math.round(Number(input.maxDevices) || (isOwner ? 10 : 1))));
+  const cleanRef =
+    input.paymentReference.trim() || (isOwner ? 'OWNER-LIBRE' : input.plan === 'test_day' ? 'TEST-INTERNE' : 'GRATUIT-DIRECT');
+
+  const primary: Record<string, unknown> = {
+    productId: cleanProductId,
+    customerName: cleanCustomerName,
+    ...(cleanEmail ? { customerEmail: cleanEmail } : {}),
+    plan: input.plan,
+    licenseType: input.plan,
+    licenseMode: isOwner ? 'owner_master' : input.licenseMode,
+    maxDevices: cleanMaxDevices,
+    paymentReference: cleanRef,
+    ...(isOwner
+      ? {
+          ownerMaster: true,
+          isOwner: true,
+          freeDirect: true,
+          paymentConfirmed: true,
+        }
+      : isFreeOrTrial
+        ? {
+            freeDirect: true,
+            paymentConfirmed: true,
+          }
+        : {}),
+  };
+
+  if (!isOwner) {
+    return { primary };
+  }
+
+  const fallback: Record<string, unknown> = {
+    productId: cleanProductId,
+    customerName: cleanCustomerName,
+    ...(cleanEmail ? { customerEmail: cleanEmail } : {}),
+    plan: 'lifetime',
+    licenseType: 'lifetime',
+    licenseMode: 'owner_master',
+    maxDevices: cleanMaxDevices,
+    paymentReference: cleanRef,
+    ownerMaster: true,
+    isOwner: true,
+    freeDirect: true,
+    paymentConfirmed: true,
+  };
+
+  return { primary, fallback };
+}
+
+function normalizeCreateCfResult(
+  raw: unknown,
+  fallbackMeta: CreateCfLicenseInput
+): CreateCfLicenseResult {
+  const wrapper = asRecord(raw);
+  const core = asRecord(wrapper.license || wrapper.item || wrapper.data || wrapper);
+  const id = strVal(core, 'id', 'licenseId', 'license_id') || strVal(wrapper, 'id', 'licenseId', 'license_id');
+  const code =
+    extractPlainCfCode(core, id) ||
+    extractPlainCfCode(wrapper, id) ||
+    strVal(core, 'code') ||
+    strVal(wrapper, 'code');
+  const plan = strVal(core, 'plan', 'licenseType', 'license_type') || fallbackMeta.plan;
+  const ownerMaster =
+    optBoolVal(core, 'ownerMaster', 'owner_master', 'isOwner', 'is_owner') ??
+    optBoolVal(wrapper, 'ownerMaster', 'owner_master') ??
+    (fallbackMeta.plan === 'owner' || fallbackMeta.licenseMode === 'owner_master');
+  const mode = normalizeLicenseMode(
+    strVal(core, 'licenseMode', 'license_mode', 'mode'),
+    plan,
+    ownerMaster
+  );
+
+  return {
+    ok: optBoolVal(wrapper, 'ok') ?? true,
+    id,
+    productId: (strVal(core, 'productId', 'product_id', 'appId', 'app_id') || fallbackMeta.productId || CANONICAL_PRODUCT_ID).toUpperCase(),
+    customerName: strVal(core, 'customerName', 'customer_name', 'clientName') || fallbackMeta.customerName || 'Titulaire libre',
+    code,
+    plan,
+    licenseMode: mode,
+    ownerMaster,
+    maxDevices: Math.max(1, optNumVal(core, 'maxDevices', 'max_devices') ?? fallbackMeta.maxDevices),
+    expiresAt:
+      core.expiresAt === null || core.expires_at === null
+        ? null
+        : strVal(core, 'expiresAt', 'expires_at') || null,
+    createdAt: strVal(core, 'createdAt', 'created_at', 'issuedAt') || new Date().toISOString(),
+  };
+}
+
 export async function createCfLicense(
   session: CfSession,
-  payload: {
-    productId: string;
-    customerName: string;
-    customerEmail?: string;
-    plan: 'test_day' | 'monthly' | 'annual' | 'lifetime' | 'owner';
-    licenseMode: LicenseMode;
-    maxDevices: number;
-    paymentReference: string;
-  }
+  payload: CreateCfLicenseInput
 ): Promise<CreateCfLicenseResult> {
   assertAuthSession(session);
-  const res = await cfFetch<CreateCfLicenseResult>(
+  const { primary, fallback } = buildCreateCfLicensePayloads(payload);
+  const res = await cfFetch<unknown>(
     session.workerUrl,
     '/admin/licenses',
-    { method: 'POST', body: JSON.stringify(payload) },
+    { method: 'POST', body: JSON.stringify(primary) },
     session
   );
-  if (!res.ok || !res.data) throw new CloudflareError(extractError(res.data, res.rawText, res.status), res.status);
-  return res.data;
+  if (res.ok && res.data) {
+    return normalizeCreateCfResult(res.data, payload);
+  }
+
+  const firstErrMsg = extractError(res.data, res.rawText, res.status);
+  if (
+    fallback &&
+    res.status === 400 &&
+    /obligatoire|type de licence|paiement|plan|licensetype|invalide/i.test(firstErrMsg)
+  ) {
+    const retryRes = await cfFetch<unknown>(
+      session.workerUrl,
+      '/admin/licenses',
+      { method: 'POST', body: JSON.stringify(fallback) },
+      session
+    );
+    if (retryRes.ok && retryRes.data) {
+      return normalizeCreateCfResult(retryRes.data, payload);
+    }
+    const retryErrMsg = extractError(retryRes.data, retryRes.rawText, retryRes.status);
+    throw new CloudflareError(
+      `${retryErrMsg} — Le Worker Cloudflare distant exige encore des champs obligatoires / paiement confirmé. Vous pouvez créer cette licence librement en dossier local ci-dessous.`,
+      retryRes.status
+    );
+  }
+
+  if (res.status === 400 && /obligatoire|paiement/i.test(firstErrMsg)) {
+    throw new CloudflareError(
+      `${firstErrMsg} — Le Worker Cloudflare distant refuse les champs optionnels ou sans paiement confirmé. Utilisez le bouton ci-dessous pour créer la licence en dossier local sans aucune exigence.`,
+      res.status
+    );
+  }
+
+  throw new CloudflareError(firstErrMsg, res.status);
 }
 
 export interface UpdateCfLicensePayload {
